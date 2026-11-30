@@ -157,7 +157,7 @@ instrResultType instr =
     L.CallBr (L.FunTy ty _ _) _ _ _ _ -> liftMemType ty
     L.CallBr ty _ _ _ _ -> throwError $ unwords ["unexpected non-function type in callbr:", show ty]
     L.Alloca ty _ _ -> liftMemType (L.PtrTo ty)
-    L.Load tp _ _ _ -> liftMemType tp
+    L.Load _volatile tp _ _ _ -> liftMemType tp
     L.ICmp _samesign _op tv _ -> do
       inpType <- liftMemType (L.typedType tv)
       case inpType of
@@ -1838,7 +1838,7 @@ generateInstr retType lab instr assign_f k =
 
     -- We don't care if it's atomic, since the symbolic simulator is
     -- effectively single-threaded.
-    L.Load tp ptr _atomic align -> do
+    L.Load _volatile tp ptr _atomic align -> do
       resTy <- liftMemType' tp
       ptr' <- transTypedValue ptr
       llvmTypeAsRepr resTy $ \expectTy -> do
@@ -1850,7 +1850,7 @@ generateInstr retType lab instr assign_f k =
 
     -- We don't care if it's atomic, since the symbolic simulator is
     -- effectively single-threaded.
-    L.Store v ptr _atomic align -> do
+    L.Store _volatile v ptr _atomic align -> do
       vTp <- liftMemType' (L.typedType v)
       ptr' <- transTypedValue ptr
       let a0 = memTypeAlign (llvmDataLayout ?lc) vTp

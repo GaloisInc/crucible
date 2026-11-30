@@ -232,8 +232,8 @@ instrUse from i bim = Set.unions $ case i of
       map useTypedVal args
   L.Alloca _tp Nothing  _align -> []
   L.Alloca _tp (Just x) _align -> [useTypedVal x]
-  L.Load _tp p _ord _align -> [useTypedVal p]
-  L.Store p v _ord _align -> [useTypedVal p, useTypedVal v]
+  L.Load _volatile _tp p _ord _align -> [useTypedVal p]
+  L.Store _volatile p v _ord _align -> [useTypedVal p, useTypedVal v]
   L.Fence{} -> []
   L.CmpXchg _weak _vol p v1 v2 _s _o1 _o2 -> map useTypedVal [p,v1,v2]
   L.AtomicRW _vol _op p v _s _o -> [useTypedVal p, useTypedVal v]
