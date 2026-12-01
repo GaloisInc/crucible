@@ -727,10 +727,10 @@ legalSubaggregateOffsets ag opSize off =
       stridedOffsets =
         case asAffineVar off of
           Just (fromConcreteBV -> stride, _idx, fromConcreteBV -> base) ->
-            let keep (BV.mkBV knownRepr . toInteger -> o)
+            let mkBV = BV.mkBV knownRepr
+                keep (mkBV . toInteger -> o)
                   | o < base = False
-                  | BV.BV 0 <- (BV.sub knownRepr o base) `BV.urem` stride = True
-                  | otherwise = False
+                  | otherwise = (BV.sub knownRepr o base `BV.urem` stride) == mkBV 0
             in filter keep nonSplittingAgOffsets
           _ -> nonSplittingAgOffsets
    in stridedOffsets
