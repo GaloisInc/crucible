@@ -357,28 +357,7 @@ readSubaggregateWithSymOffset bak iteFn readSize off ag@(MirAggregate agSize _)
   | Just (fromIntegral . BV.asUnsigned -> off') <- asBV off =
     readConcrete off'
   | otherwise = do
-      -- Do some static winnowing of the offsets we need to check. Don't try to
-      -- read at an offset `o` if:
-      -- - There isn't a large enough sub-aggregate starting at that offset
-      -- - Extracting a sub-aggregate starting at that offset would split an
-      --   aggregate entry
-      -- - We see that `o` represents a "strided" offset that looks like
-      --   `stride*idx + base`, `stride` and `base` are concrete, and:
-      --   - `o < base`, or
-      --   - `(o - base) % stride != 0`
-      let sizedAgOffsets = case readSize of
-            All -> [0 .. agSize]
-            Width w -> [0 .. agSize - w]
-      let nonSplittingAgOffsets = filter (not . offsetSplitsEntry ag) sizedAgOffsets
-      let stridedOffsets =
-            case asAffineVar off of
-              Just (fromConcreteBV -> stride, _r, fromConcreteBV -> base) ->
-                let keep (BV.mkBV knownRepr . toInteger -> o)
-                      | o < base = False
-                      | BV.BV 0 <- (BV.sub knownRepr o base) `BV.urem` stride = True
-                      | otherwise = False
-                 in filter keep nonSplittingAgOffsets
-              _ -> nonSplittingAgOffsets
+      let candidateOffsets = legalSubaggregateOffsets ag readSize off
 
       -- We're muxing together reads of sub-aggregates starting at each possible
       -- offset in `ag`. If a read operation (via `readConcrete`) at a given
@@ -393,7 +372,7 @@ readSubaggregateWithSymOffset bak iteFn readSize off ag@(MirAggregate agSize _)
             Just subAg -> liftIO $ iteFn' isTheOffset (justPartExpr sym subAg) origAgP
             Nothing -> pure origAgP)
         Unassigned
-        stridedOffsets
+        candidateOffsets
 
       -- We've used `Unassigned` as the base case for the above mux so we'll be
       -- left with `Unassigned` in failure cases, and can propagate that error
@@ -514,29 +493,7 @@ adjustSubaggregateWithSymOffset bak iteFn off f adjSize ag@(MirAggregate agSize 
   | Just (fromIntegral . BV.asUnsigned -> off') <- asBV off =
       adjustConcrete off'
   | otherwise = do
-      -- Do some static winnowing of the offsets we need to check. Don't try to
-      -- adjust at an offset `o` if:
-      -- - There isn't a large enough sub-aggregate starting at that offset
-      -- - Extracting a sub-aggregate starting at that offset would split an
-      --   aggregate entry
-      -- - We see that `o` represents a "strided" offset that looks like
-      --   `stride*idx + base`, `stride` and `base` are concrete, and:
-      --   - `o < base`, or
-      --   - `(o - base) % stride != 0`
-      let sizedAgOffsets = case adjSize of
-            All -> [0 .. agSize]
-            Width w -> [0 .. agSize - w]
-      let nonSplittingAgOffsets = filter (not . offsetSplitsEntry ag) sizedAgOffsets
-      let stridedOffsets =
-            case asAffineVar off of
-              Just (fromConcreteBV -> stride, _r, fromConcreteBV -> base) ->
-                let keep (BV.mkBV knownRepr . toInteger -> o)
-                      | o < base = False
-                      | BV.BV 0 <- (BV.sub knownRepr o base) `BV.urem` stride = True
-                      | otherwise = False
-                in filter keep nonSplittingAgOffsets
-              _ -> nonSplittingAgOffsets
-
+      let candidateOffsets = legalSubaggregateOffsets ag adjSize off
       foldM
         (\origAg candidateOff -> do
           isTheOffset <- liftIO $ bvEq sym off =<< offsetLit candidateOff
@@ -545,7 +502,7 @@ adjustSubaggregateWithSymOffset bak iteFn off f adjSize ag@(MirAggregate agSize 
             Just adjustedAg -> liftIO $ iteFn isTheOffset adjustedAg origAg
             Nothing -> pure origAg)
         ag
-        stridedOffsets
+        candidateOffsets
   where
     adjustConcrete off' = do
       let sz = case adjSize of
@@ -741,6 +698,44 @@ data Run = Run
   }
   deriving (Show)
 
+
+-- | Get the set of concrete offsets at which a (non-inserting) sub-aggregate
+-- operation at a symbolic offset can legally be performed.
+--
+-- In principle, these operations can take place at any concrete offset within
+-- the aggregate. In practice, however, we know that there are several concrete
+-- offsets at which such an operation would fail. Filter out an offset `o` if:
+-- - There isn't a large enough sub-aggregate starting at `o`
+-- - Extracting a sub-aggregate starting at `o` would split an aggregate entry
+-- - We see that `o` represents a "strided" offset that looks like
+--   `stride*idx + base`, `stride` and `base` are concrete, and:
+--   - `o < base`, or
+--   - `(o - base) % stride != 0`
+legalSubaggregateOffsets ::
+  IsSymInterface sym =>
+  MirAggregate sym ->
+  OpSize ->
+  RegValue sym UsizeType ->
+  [Word]
+legalSubaggregateOffsets ag opSize off =
+  let sizedAgOffsets =
+        case opSize of
+          All -> [0 .. agSize]
+          Width w -> [0 .. agSize - w]
+      nonSplittingAgOffsets =
+        filter (not . offsetSplitsEntry ag) sizedAgOffsets
+      stridedOffsets =
+        case asAffineVar off of
+          Just (fromConcreteBV -> stride, _idx, fromConcreteBV -> base) ->
+            let keep (BV.mkBV knownRepr . toInteger -> o)
+                  | o < base = False
+                  | BV.BV 0 <- (BV.sub knownRepr o base) `BV.urem` stride = True
+                  | otherwise = False
+            in filter keep nonSplittingAgOffsets
+          _ -> nonSplittingAgOffsets
+   in stridedOffsets
+  where
+    agSize = mirAggregate_capacity ag
 
 mirAggregate_entries :: sym -> MirAggregate sym -> [(Word, MirAggregateEntry sym)]
 mirAggregate_entries _sym (MirAggregate _totalSize m) =
