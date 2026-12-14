@@ -69,18 +69,38 @@ install_llvm() {
   fi
 }
 
+# Ideally, we would remove this function and just use the
+# GaloisInc/what4-solvers GitHub action in order to download the SMT solvers
+# provided by what4-solvers. This isn't very straightforward to accomplish in
+# the crucible-{go,jvm,wasm} jobs, however, as they are built on top of a
+# reusable workflow, and reusable workflows cannot be combined with custom
+# steps (at least, not easily).
+#
+# For the time being, we opt to keep the reusable workflows and reimplement the
+# logic of downloading what4-solvers here. If we ever decide to remove the
+# reusable workflows in favor of something more bespoke, we should consider
+# removing this function and trying out GaloisInc/what4-solvers again.
 install_solvers() {
-  (cd $BIN && \
-    curl \
-      --fail \
-      --location \
-      --proto '=https' \
-      --show-error \
-      --silent \
-      --tlsv1.2 \
-      --output bins.zip \
-      "https://github.com/GaloisInc/what4-solvers/releases/download/$SOLVER_PKG_VERSION/$BUILD_TARGET_OS-$BUILD_TARGET_ARCH-bin.zip" && \
-    unzip -o bins.zip && rm bins.zip)
+  pushd "$BIN"
+  curl \
+    --fail \
+    --location \
+    --proto '=https' \
+    --show-error \
+    --silent \
+    --tlsv1.2 \
+    --output bins.zip \
+    "https://github.com/GaloisInc/what4-solvers/releases/download/$SOLVER_PKG_VERSION/$BUILD_TARGET_OS-$BUILD_TARGET_ARCH-bin.zip"
+  if [[ "$RUNNER_OS" = "Windows" ]]; then
+    # Windows does not offer an `unzip` utility by default on GitHub Actions
+    # runners. It does, however, include 7-Zip (`7z`), which can extract `.zip`
+    # files, so it suffices to use that instead.
+    7z x bins.zip && rm bins.zip
+  else
+    unzip -o bins.zip && rm bins.zip
+  fi
+  popd
+
   cp $BIN/yices_smt2$EXT $BIN/yices-smt2$EXT
   chmod +x $BIN/*
   export PATH=$BIN:$PATH
