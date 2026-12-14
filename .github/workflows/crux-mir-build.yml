@@ -145,11 +145,14 @@ jobs:
           shared-key: "cargo-cache"
           workspaces: "dependencies/mir-json"
 
-      - run: .github/ci.sh install_system_deps
-        env:
-          SOLVER_PKG_VERSION: "snapshot-20260622"
-          BUILD_TARGET_OS: ${{ matrix.os }}
-          BUILD_TARGET_ARCH: ${{ runner.arch }}
+      - name: Download what4-solvers
+        uses: GaloisInc/what4-solvers@v1
+        with:
+          dest: bin
+          release: "snapshot-20260622"
+
+      - name: Add what4-solvers to GITHUB_PATH
+        run: echo "$PWD/bin" >> $GITHUB_PATH
 
       - name: Install mir-json
         working-directory: dependencies/mir-json

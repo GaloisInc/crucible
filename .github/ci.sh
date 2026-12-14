@@ -92,15 +92,6 @@ install_solvers() {
     is_exe "$BIN" yices
 }
 
-install_system_deps() {
-  install_solvers
-  install_llvm
-  # wait
-  export PATH=$PWD/$BIN:$PATH
-  echo "$PWD/$BIN" >> $GITHUB_PATH
-  is_exe "$BIN" z3 && is_exe "$BIN" yices
-}
-
 sign() {
   # This is surrounded with `set +x; ...; set -x` to disable printing out
   # statements that could leak GPG-related secrets.
