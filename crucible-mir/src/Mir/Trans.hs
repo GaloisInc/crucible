@@ -3494,11 +3494,8 @@ transCollection col halloc = do
     -- allocate references for statics
     let allocateStatic :: Static -> Map M.DefId StaticVar -> IO (Map M.DefId StaticVar)
         allocateStatic static staticMap' = do
-          Some staticRepr <- case tyToRepr col (static ^. sTy) of
-            Left err -> fail ("allocateState: " ++ err)
-            Right x -> return x
           let gname =  (M.idText (static ^. sName) <> "_global")
-          g <- G.freshGlobalVar halloc gname staticRepr
+          g <- G.freshGlobalVar halloc gname MirAggregateRepr
           return $ Map.insert (static ^. sName) (StaticVar g) staticMap'
 
     sm <- foldrM allocateStatic Map.empty (col ^. statics)
@@ -3538,6 +3535,11 @@ transStatics colState halloc = do
             let repr = G.globalType g
                 constval = static ^. sConstVal
                 constty = static ^. sTy
+            Refl <- case testEquality repr MirAggregateRepr of
+              Just pf -> return pf
+              Nothing -> panic "transStatics"
+                ["all statics should use MirAggregateRepr, but got " ++ show repr
+                  ++ " for " ++ show staticName]
 
             Some tpr <- tyToReprM constty
             case constval of
@@ -3557,14 +3559,21 @@ transStatics colState halloc = do
                   G.defineBlock transLbl $ do
                     MirExp constty' constval' <-
                       transConstVal constty (Some tpr) constval
-                    case testEquality repr constty' of
-                      Just Refl -> do
-                        G.writeGlobal g constval'
-                        failHandler .= FailError
-                        G.jump continueLbl
-                      Nothing -> error $
-                           "BUG: invalid type for constant initializer " ++ fmt staticName
-                        ++ ", expected " ++ show repr ++ ", got " ++ show constty'
+                    constval'' <- case testEquality constty' MirAggregateRepr of
+                      Just Refl -> return constval'
+                      Nothing -> do
+                        -- `transConstVal` produced a non-aggregate.  Wrap it
+                        -- in a single-element aggregate using the type's
+                        -- layout size.  The DST cases of `transConstVal`
+                        -- always emit aggregates, so the size should always be
+                        -- available if we get here.
+                        sz <- tySizeM constty
+                        ag <- mirAggregate_uninit_constSize sz
+                        ag' <- mirAggregate_set 0 sz constty' constval' ag
+                        return ag'
+                    G.writeGlobal g constval''
+                    failHandler .= FailError
+                    G.jump continueLbl
 
                   G.continue continueLbl $ G.jump transLbl
 
