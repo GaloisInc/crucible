@@ -189,6 +189,10 @@ transConstVal (M.TySlice ty) (Some MirAggregateRepr) (M.ConstArray arr) = do
 transConstVal M.TyStr (Some MirAggregateRepr) (M.ConstArray arr) = do
     transConstArray (M.TyUint M.B8) arr
 
+transConstVal (M.TyDynamic _) (Some MirAggregateRepr) (M.ConstDyn val innerTy) = do
+    Some innerTpr <- constTyToReprM innerTy
+    transConstVal innerTy (Some innerTpr) val
+
 transConstVal _ty (Some (C.BVRepr w)) (M.ConstChar c) =
     do let i = toInteger (Char.ord c)
        return $ MirExp (C.BVRepr w) (S.app $ eBVLit w i)

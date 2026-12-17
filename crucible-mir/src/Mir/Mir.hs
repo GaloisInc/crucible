@@ -701,6 +701,12 @@ data ConstVal =
   -- trait object's principal trait, and the 'VtableName' is the name of the
   -- trait object's vtable.
   | ConstTraitObject DefId TraitName VtableName
+  -- | A type-erased constant value, whose type is @dyn Trait@.  The `Ty` is
+  -- the concrete type of the value.
+  --
+  -- Note that `dyn Trait` is unsized, so this can only appear in static
+  -- initializers, not in `OpConstant` operands.
+  | ConstDyn ConstVal Ty
   | ConstUnsupported -- ^ A value that `mir-json` doesn't know how to handle
   deriving (Show,Eq, Ord, Generic)
 

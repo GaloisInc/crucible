@@ -631,6 +631,11 @@ instance FromJSON ConstVal where
               <*> v .: "trait_id"
               <*> v .: "vtable"
 
+        Just (String "dyn") ->
+            ConstDyn
+              <$> v .: "val"
+              <*> v .: "ty"
+
         Just (String "unsupported") -> pure ConstUnsupported
 
         o -> do
