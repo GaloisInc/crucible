@@ -520,6 +520,9 @@ mirFail str = do
   case handler of
     FailError -> mirError str
     FailContinue continueLbl -> do
+      db <- use debugLevel
+      when (db > 1) $ do
+        traceM ("Translation failure: " ++ str)
       -- See Note [Translating unsupported static items] in Mir.Trans.
       failHandler .= FailError
       G.jump continueLbl
