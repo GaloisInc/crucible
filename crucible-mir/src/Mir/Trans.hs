@@ -3595,7 +3595,9 @@ transStatics colState halloc = do
                         -- layout size.  The DST cases of `transConstVal`
                         -- always emit aggregates, so the size should always be
                         -- available if we get here.
-                        sz <- tySizeM constty
+                        sz <- case static ^. sSize of
+                          Just x -> return x
+                          Nothing -> mirFail $ show staticName ++ " does not have a known size"
                         ag <- mirAggregate_uninit_constSize sz
                         ag' <- mirAggregate_set 0 sz constty' constval' ag
                         return ag'

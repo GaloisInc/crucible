@@ -721,6 +721,7 @@ instance FromJSON Static where
            <*> v .: "ty"
            <*> v .: "mutable"
            <*> v .: "rendered"
+           <*> v .: "size"
 
 
 --  LocalWords:  initializer supertraits deserialization impls

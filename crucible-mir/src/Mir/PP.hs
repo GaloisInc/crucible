@@ -447,8 +447,9 @@ instance Pretty Trait where
           rbrace]
 
 instance Pretty Static where
-  pretty (Static nm ty mut constI) =
+  pretty (Static nm ty mut constI sz) =
     pretty mut <+> pretty nm <+> pretty ":" <+> pretty ty <+>
+      parens (pretty "size" <+> pretty sz) <+>
       pretty "=" <+> pretty constI
 
 instance Pretty Intrinsic where
