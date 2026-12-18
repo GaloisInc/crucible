@@ -132,6 +132,29 @@ setPosition = G.setPosition . parsePosition
 -- Expressions: variables and constants
 --
 
+-- TODO: Long term, we should migrate constant handling to be more like rustc's
+-- internal representation.  Currently the "rendered constant" JSON
+-- representation is more strongly-typed and more structured than is actually
+-- useful for our purposes.  Originally, these features were useful for
+-- adapting values from rustc's concrete memory model, which uses specific byte
+-- offsets for fields, to crux-mir's old abstract memory model, where structs
+-- are `StructRepr` with no defined layout.  Now that crux-mir is using
+-- `MirAggregate`s with concrete layout for many things, this separation is no
+-- longer needed, and we can simplify the code by removing it.
+--
+-- In general, for every `TypeRepr` that can be returned by `tyToRepr`, we
+-- should have a corresponding `ConstVal` variant that constructs an arbitrary
+-- value of that `TypeRepr`.  In particular, structs, tuples, arrays, and so on
+-- should all go through a single `ConstAggregate` variant; helpers like
+-- `buildStruct` are not particularly useful here because the layout rules they
+-- apply can be applied just as easily on the mir-json side.
+--
+-- The new `ConstVal` type should be defined so that the `TypeRepr` returned by
+-- `transConstVal` is determined entirely by the `ConstVal`.  Currently this
+-- appears to be the case for all `ConstVal` variants except `ConstFnPtr`.
+-- This would let us remove the `Ty` and `TypeRepr` arguments here, and get rid
+-- of the `ConstDyn` variant.
+
 transConstVal :: HasCallStack => M.Ty -> Some C.TypeRepr -> M.ConstVal -> MirGenerator h s ret (MirExp s)
 
 -- Pattern types.  These are somewhat similar to `#[repr(transparent)]`, but
@@ -190,6 +213,11 @@ transConstVal M.TyStr (Some MirAggregateRepr) (M.ConstArray arr) = do
     transConstArray (M.TyUint M.B8) arr
 
 transConstVal (M.TyDynamic _) (Some MirAggregateRepr) (M.ConstDyn val innerTy) = do
+    -- HACK: even though the caller requested `MirAggregateRepr`, we actually
+    -- return the repr corresponding to `innerTy`, which could be anything
+    -- (e.g. `BVRepr`).  This works for now because the existing callers of
+    -- `transConstVal` don't require that the repr of the generated `MirExp`
+    -- actually matches the requested repr.
     Some innerTpr <- constTyToReprM innerTy
     transConstVal innerTy (Some innerTpr) val
 
