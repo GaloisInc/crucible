@@ -1,7 +1,7 @@
 # next
 
 This release supports [version
-14](https://github.com/GaloisInc/mir-json/blob/master/SCHEMA_CHANGELOG.md#14) of
+15](https://github.com/GaloisInc/mir-json/blob/master/SCHEMA_CHANGELOG.md#15) of
 `mir-json`'s schema.
 
 * `crucible-mir` no longer fails immediately when it cannot translate a static
