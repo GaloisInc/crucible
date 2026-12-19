@@ -701,6 +701,12 @@ data ConstVal =
   -- trait object's principal trait, and the 'VtableName' is the name of the
   -- trait object's vtable.
   | ConstTraitObject DefId TraitName VtableName
+  -- | A type-erased constant value, whose type is @dyn Trait@.  The `Ty` is
+  -- the concrete type of the value.
+  --
+  -- Note that `dyn Trait` is unsized, so this can only appear in static
+  -- initializers, not in `OpConstant` operands.
+  | ConstDyn ConstVal Ty
   | ConstUnsupported -- ^ A value that `mir-json` doesn't know how to handle
   deriving (Show,Eq, Ord, Generic)
 
@@ -724,10 +730,13 @@ data TraitItem
     deriving (Eq, Ord, Show, Generic)
 
 data Static   = Static {
-    _sName          :: DefId            -- ^ name of fn that initializes this static
+    _sName          :: DefId            -- ^ name of this static allocation
   , _sTy            :: Ty
   , _sMutable       :: Bool             -- ^ true for "static mut"
   , _sConstVal      :: ConstVal         -- ^ Initial value
+  -- | Size of the static allocation in bytes.  This is `Nothing` for DSTs that
+  -- involve extern types, whose size (and alignment) isn't known to Rust.
+  , _sSize          :: Maybe Word
   }
   deriving (Show, Eq, Ord, Generic)
 

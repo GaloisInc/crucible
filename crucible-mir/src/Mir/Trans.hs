@@ -132,6 +132,29 @@ setPosition = G.setPosition . parsePosition
 -- Expressions: variables and constants
 --
 
+-- TODO: Long term, we should migrate constant handling to be more like rustc's
+-- internal representation.  Currently the "rendered constant" JSON
+-- representation is more strongly-typed and more structured than is actually
+-- useful for our purposes.  Originally, these features were useful for
+-- adapting values from rustc's concrete memory model, which uses specific byte
+-- offsets for fields, to crux-mir's old abstract memory model, where structs
+-- are `StructRepr` with no defined layout.  Now that crux-mir is using
+-- `MirAggregate`s with concrete layout for many things, this separation is no
+-- longer needed, and we can simplify the code by removing it.
+--
+-- In general, for every `TypeRepr` that can be returned by `tyToRepr`, we
+-- should have a corresponding `ConstVal` variant that constructs an arbitrary
+-- value of that `TypeRepr`.  In particular, structs, tuples, arrays, and so on
+-- should all go through a single `ConstAggregate` variant; helpers like
+-- `buildStruct` are not particularly useful here because the layout rules they
+-- apply can be applied just as easily on the mir-json side.
+--
+-- The new `ConstVal` type should be defined so that the `TypeRepr` returned by
+-- `transConstVal` is determined entirely by the `ConstVal`.  Currently this
+-- appears to be the case for all `ConstVal` variants except `ConstFnPtr`.
+-- This would let us remove the `Ty` and `TypeRepr` arguments here, and get rid
+-- of the `ConstDyn` variant.
+
 transConstVal :: HasCallStack => M.Ty -> Some C.TypeRepr -> M.ConstVal -> MirGenerator h s ret (MirExp s)
 
 -- Pattern types.  These are somewhat similar to `#[repr(transparent)]`, but
@@ -171,6 +194,7 @@ transConstVal (M.TyRawPtr (M.TySlice ty) _) (Some MirSliceRepr) (M.ConstSliceRef
 transConstVal (M.TyRawPtr M.TyStr _) (Some MirSliceRepr) (M.ConstSliceRef defid len) =
     transConstSliceRef (M.TyUint M.B8) defid len
 
+-- @strbody@ case covers both strings and byte arrays.
 transConstVal _ty (Some MirAggregateRepr) (M.ConstStrBody bs) = do
     let bytes = map (\b -> R.App (eBVLit (knownNat @8) (toInteger b))) (BS.unpack bs)
     ag <- mirAggregate_uninit_constSize (fromIntegral $ length bytes)
@@ -180,21 +204,22 @@ transConstVal _ty (Some MirAggregateRepr) (M.ConstStrBody bs) = do
         ag (zip [0, tySize ..] bytes)
     return $ MirExp MirAggregateRepr ag'
 
+-- Arrays and array-like DSTs
 transConstVal (M.TyArray ty _sz) (Some MirAggregateRepr) (M.ConstArray arr) = do
-    Some tpr <- tyToReprM ty
-    arr' <- Trav.for arr $ \e -> do
-        MirExp tpr' e' <- transConstVal ty (Some tpr) e
-        Refl <- testEqualityOrFail tpr tpr' $
-            "transConstVal (ConstArray): returned wrong type: expected " ++
-            show tpr ++ ", got " ++ show tpr'
-        pure e'
-    tySize <- tySizeM ty
-    let agSize = tySize * fromIntegral (length arr')
-    ag <- mirAggregate_uninit_constSize agSize
-    ag' <- foldM
-        (\ag' (off, x) -> mirAggregate_set off tySize tpr x ag')
-        ag (zip [0, tySize ..] arr')
-    return $ MirExp MirAggregateRepr ag'
+    transConstArray ty arr
+transConstVal (M.TySlice ty) (Some MirAggregateRepr) (M.ConstArray arr) = do
+    transConstArray ty arr
+transConstVal M.TyStr (Some MirAggregateRepr) (M.ConstArray arr) = do
+    transConstArray (M.TyUint M.B8) arr
+
+transConstVal (M.TyDynamic _) (Some MirAggregateRepr) (M.ConstDyn val innerTy) = do
+    -- HACK: even though the caller requested `MirAggregateRepr`, we actually
+    -- return the repr corresponding to `innerTy`, which could be anything
+    -- (e.g. `BVRepr`).  This works for now because the existing callers of
+    -- `transConstVal` don't require that the repr of the generated `MirExp`
+    -- actually matches the requested repr.
+    Some innerTpr <- constTyToReprM innerTy
+    transConstVal innerTy (Some innerTpr) val
 
 transConstVal _ty (Some (C.BVRepr w)) (M.ConstChar c) =
     do let i = toInteger (Char.ord c)
@@ -392,6 +417,23 @@ transConstTuple tupleTy vals = do
         transConstVal ty (Some tpr) val
     buildTupleMaybeM tupleTy (map Just exps)
 
+transConstArray :: M.Ty -> [ConstVal] -> MirGenerator h s ret (MirExp s)
+transConstArray elemTy arr = do
+    Some tpr <- tyToReprM elemTy
+    arr' <- Trav.for arr $ \e -> do
+        MirExp tpr' e' <- transConstVal elemTy (Some tpr) e
+        Refl <- testEqualityOrFail tpr tpr' $
+            "transConstVal (ConstArray): returned wrong type: expected " ++
+            show tpr ++ ", got " ++ show tpr'
+        pure e'
+    tySize <- tySizeM elemTy
+    let agSize = tySize * fromIntegral (length arr')
+    ag <- mirAggregate_uninit_constSize agSize
+    ag' <- foldM
+        (\ag' (off, x) -> mirAggregate_set off tySize tpr x ag')
+        ag (zip [0, tySize ..] arr')
+    return $ MirExp MirAggregateRepr ag'
+
 -- Translate a struct or enum marked with repr(transparent).
 transTransparentVal ::
   M.Ty {- The transparent struct or enum type (only used for error messages) -} ->
@@ -413,6 +455,20 @@ transTransparentVal ty tpr adt fields idx = do
         Nothing -> mirFail $ "repr(transparent) field index " ++ show idx ++
             " out of range for " ++ show (pretty ty') ++ " initializer"
     transConstVal ty' tpr constant
+
+-- Like `tyToReprM`, but with extra cases for unsized types that are supported
+-- in constants but not elsewhere.
+constTyToReprM :: M.Ty -> MirGenerator h s ret (Some C.TypeRepr)
+constTyToReprM M.TyStr = return $ Some MirAggregateRepr
+constTyToReprM (M.TySlice _) = return $ Some MirAggregateRepr
+constTyToReprM (M.TyDynamic _) = return $ Some MirAggregateRepr
+constTyToReprM ty = tyToReprM ty
+
+constTyToRepr :: M.Collection -> M.Ty -> Either String (Some C.TypeRepr)
+constTyToRepr _ M.TyStr = return $ Some MirAggregateRepr
+constTyToRepr _ (M.TySlice _) = return $ Some MirAggregateRepr
+constTyToRepr _ (M.TyDynamic _) = return $ Some MirAggregateRepr
+constTyToRepr col ty = tyToRepr col ty
 
 typedVarInfo :: HasCallStack => Text -> C.TypeRepr tp -> MirGenerator h s ret (VarInfo s tp)
 typedVarInfo name tpr = do
@@ -490,7 +546,7 @@ evalOperand :: HasCallStack => M.Operand -> MirGenerator h s ret (MirExp s)
 evalOperand (M.Copy lv) = evalPlace lv >>= readPlace (M.typeOf lv)
 evalOperand (M.Move lv) = evalPlace lv >>= readPlace (M.typeOf lv)
 evalOperand (M.OpConstant (M.Constant conty constval)) = do
-    Some tpr <- tyToReprM conty
+    Some tpr <- constTyToReprM conty
     transConstVal conty (Some tpr) constval
 evalOperand (M.OpRuntimeChecks rc) = do
     let enable = case rc of
@@ -3494,11 +3550,8 @@ transCollection col halloc = do
     -- allocate references for statics
     let allocateStatic :: Static -> Map M.DefId StaticVar -> IO (Map M.DefId StaticVar)
         allocateStatic static staticMap' = do
-          Some staticRepr <- case tyToRepr col (static ^. sTy) of
-            Left err -> fail ("allocateState: " ++ err)
-            Right x -> return x
           let gname =  (M.idText (static ^. sName) <> "_global")
-          g <- G.freshGlobalVar halloc gname staticRepr
+          g <- G.freshGlobalVar halloc gname MirAggregateRepr
           return $ Map.insert (static ^. sName) (StaticVar g) staticMap'
 
     sm <- foldrM allocateStatic Map.empty (col ^. statics)
@@ -3538,8 +3591,12 @@ transStatics colState halloc = do
             let repr = G.globalType g
                 constval = static ^. sConstVal
                 constty = static ^. sTy
+            Refl <- case testEquality repr MirAggregateRepr of
+              Just pf -> return pf
+              Nothing -> panic "transStatics"
+                ["all statics should use MirAggregateRepr, but got " ++ show repr
+                  ++ " for " ++ show staticName]
 
-            Some tpr <- tyToReprM constty
             case constval of
               -- If the initializer is unsupported, leave it uninitialized.
               -- See part (1) of Note [Translating unsupported static items].
@@ -3555,16 +3612,26 @@ transStatics colState halloc = do
                   failHandler .= FailContinue continueLbl
 
                   G.defineBlock transLbl $ do
+                    Some tpr <- constTyToReprM constty
                     MirExp constty' constval' <-
                       transConstVal constty (Some tpr) constval
-                    case testEquality repr constty' of
-                      Just Refl -> do
-                        G.writeGlobal g constval'
-                        failHandler .= FailError
-                        G.jump continueLbl
-                      Nothing -> error $
-                           "BUG: invalid type for constant initializer " ++ fmt staticName
-                        ++ ", expected " ++ show repr ++ ", got " ++ show constty'
+                    constval'' <- case testEquality constty' MirAggregateRepr of
+                      Just Refl -> return constval'
+                      Nothing -> do
+                        -- `transConstVal` produced a non-aggregate.  Wrap it
+                        -- in a single-element aggregate using the type's
+                        -- layout size.  The DST cases of `transConstVal`
+                        -- always emit aggregates, so the size should always be
+                        -- available if we get here.
+                        sz <- case static ^. sSize of
+                          Just x -> return x
+                          Nothing -> mirFail $ show staticName ++ " does not have a known size"
+                        ag <- mirAggregate_uninit_constSize sz
+                        ag' <- mirAggregate_set 0 sz constty' constval' ag
+                        return ag'
+                    G.writeGlobal g constval''
+                    failHandler .= FailError
+                    G.jump continueLbl
 
                   G.continue continueLbl $ G.jump transLbl
 

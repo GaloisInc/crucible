@@ -631,6 +631,11 @@ instance FromJSON ConstVal where
               <*> v .: "trait_id"
               <*> v .: "vtable"
 
+        Just (String "dyn") ->
+            ConstDyn
+              <$> v .: "val"
+              <*> v .: "ty"
+
         Just (String "unsupported") -> pure ConstUnsupported
 
         o -> do
@@ -716,6 +721,7 @@ instance FromJSON Static where
            <*> v .: "ty"
            <*> v .: "mutable"
            <*> v .: "rendered"
+           <*> v .: "size"
 
 
 --  LocalWords:  initializer supertraits deserialization impls
