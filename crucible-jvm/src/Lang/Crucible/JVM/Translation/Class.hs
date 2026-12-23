@@ -955,7 +955,7 @@ newArray count jty@(J.ArrayType elemType) =
      assertExpr nonneg "java/lang/NegativeArraySizeException"
      let val = valueToExpr $ defaultValue elemType
      let vec = App (VectorReplicate knownRepr (App (BvToNat w32 count)) val)
-     mkJVMArrayObject count vec elemType
+     mkJVMArrayObject count vec jty
 
 newArray _count jty = jvmFail $ "newArray: expected array type, got: " ++ show jty
 
