@@ -44,7 +44,7 @@ import qualified Data.BitVector.Sized as BV
 import qualified Data.Parameterized.Context as Ctx
 import           Data.Parameterized.NatRepr (knownNat)
 
-import           What4.Interface (bvLit, natLit)
+import           What4.Interface (bvLit, intLit)
 
 import           Lang.Crucible.Backend
 import           Lang.Crucible.CFG.Common (GlobalVar)
@@ -242,7 +242,7 @@ trueOverride :: (IsSymInterface sym, HasPtrWidth wptr, wptr ~ ArchWidth arch)
              -> SomeCPPOverride p sym arch
 trueOverride =
   fixedOverride (LLVMPointerRepr knownNat) $ \_mem sym ->
-    LLVMPointer <$> natLit sym 0 <*> bvLit sym (knownNat @1) (BV.one knownNat)
+    LLVMPointer <$> intLit sym 0 <*> bvLit sym (knownNat @1) (BV.one knownNat)
 
 ------------------------------------------------------------------------
 -- ** Declarations

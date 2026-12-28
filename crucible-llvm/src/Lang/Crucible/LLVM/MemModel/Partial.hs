@@ -387,12 +387,12 @@ floatToBV _ _ (NoErr p (LLVMValPoison (StorageType Float _))) =
   return (NoErr p (LLVMValPoison (Type.bitvectorType 4)))
 
 floatToBV sym _ (NoErr p (LLVMValZero (StorageType Float _))) =
-  do nz <- W4I.natLit sym 0
+  do nz <- W4I.intLit sym 0
      iz <- W4I.bvZero sym (knownNat @32)
      return (NoErr p (LLVMValInt nz iz))
 
 floatToBV sym _ (NoErr p (LLVMValFloat Value.SingleSize v)) =
-  do nz <- natLit sym 0
+  do nz <- intLit sym 0
      i  <- W4IFP.iFloatToBinary sym W4IFP.SingleFloatRepr v
      return (NoErr p (LLVMValInt nz i))
 
@@ -416,12 +416,12 @@ doubleToBV _ _ (NoErr p (LLVMValPoison (StorageType Double _))) =
   return (NoErr p (LLVMValPoison (Type.bitvectorType 8)))
 
 doubleToBV sym _ (NoErr p (LLVMValZero (StorageType Double _))) =
-  do nz <- W4I.natLit sym 0
+  do nz <- W4I.intLit sym 0
      iz <- W4I.bvZero sym (knownNat @64)
      return (NoErr p (LLVMValInt nz iz))
 
 doubleToBV sym _ (NoErr p (LLVMValFloat Value.DoubleSize v)) =
-  do nz <- natLit sym 0
+  do nz <- intLit sym 0
      i  <- W4IFP.iFloatToBinary sym W4IFP.DoubleFloatRepr v
      return (NoErr p (LLVMValInt nz i))
 
@@ -445,12 +445,12 @@ fp80ToBV _ _ (NoErr p (LLVMValPoison (StorageType X86_FP80 _))) =
   return (NoErr p (LLVMValPoison (Type.bitvectorType 10)))
 
 fp80ToBV sym _ (NoErr p (LLVMValZero (StorageType X86_FP80 _))) =
-  do nz <- W4I.natLit sym 0
+  do nz <- W4I.intLit sym 0
      iz <- W4I.bvLit sym (knownNat @80) (BV.zero knownNat)
      return (NoErr p (LLVMValInt nz iz))
 
 fp80ToBV sym _ (NoErr p (LLVMValFloat Value.X86_FP80Size v)) =
-  do nz <- natLit sym 0
+  do nz <- intLit sym 0
      i  <- W4IFP.iFloatToBinary sym W4IFP.X86_80FloatRepr v
      return (NoErr p (LLVMValInt nz i))
 
@@ -475,7 +475,7 @@ bvToFloat sym _ (NoErr p (LLVMValZero (StorageType (Bitvector 4) _))) =
 
 bvToFloat sym errCtx (NoErr p (LLVMValInt blk off))
   | Just Refl <- testEquality (bvWidth off) (knownNat @32) = do
-      pz <- natEq sym blk =<< natLit sym 0
+      pz <- intEq sym blk =<< intLit sym 0
       let ub = UB.PointerFloatCast (RV (LLVMPointer blk off)) Type.floatType
       p' <- andPred sym p =<< annotateUB sym (memOpCallStack errCtx) ub pz
       NoErr p' . LLVMValFloat Value.SingleSize <$>
@@ -503,7 +503,7 @@ bvToDouble sym _ (NoErr p (LLVMValZero (StorageType (Bitvector 8) _))) =
 
 bvToDouble sym errCtx (NoErr p (LLVMValInt blk off))
   | Just Refl <- testEquality (bvWidth off) (knownNat @64) = do
-      pz <- natEq sym blk =<< natLit sym 0
+      pz <- intEq sym blk =<< intLit sym 0
       let ub = UB.PointerFloatCast (RV (LLVMPointer blk off)) Type.doubleType
       p' <- andPred sym p =<< annotateUB sym (memOpCallStack errCtx) ub pz
       NoErr p' .
@@ -532,7 +532,7 @@ bvToX86_FP80 sym _ (NoErr p (LLVMValZero (StorageType (Bitvector 10) _))) =
 
 bvToX86_FP80 sym errCtx (NoErr p (LLVMValInt blk off))
   | Just Refl <- testEquality (bvWidth off) (knownNat @80) =
-      do pz <- natEq sym blk =<< natLit sym 0
+      do pz <- intEq sym blk =<< intLit sym 0
          let ub = UB.PointerFloatCast (RV (LLVMPointer blk off)) Type.x86_fp80Type
          p' <- andPred sym p =<< annotateUB sym (memOpCallStack errCtx) ub pz
          NoErr p' . LLVMValFloat Value.X86_FP80Size <$>
@@ -576,7 +576,7 @@ bvConcat sym errCtx (NoErr p1 v1) (NoErr p2 v2) =
 
  where
   go :: forall l h. (1 <= l, 1 <= h) =>
-    SymNat sym -> SymBV sym l -> SymNat sym -> SymBV sym h -> IO (PartLLVMVal sym)
+    SymInteger sym -> SymBV sym l -> SymInteger sym -> SymBV sym h -> IO (PartLLVMVal sym)
   go blk_low low blk_high high
     -- NB we check that the things we are concatenating are each an integral number of
     -- bytes.  This prevents us from concatenating together the partial-byte writes that
@@ -585,14 +585,14 @@ bvConcat sym errCtx (NoErr p1 v1) (NoErr p2 v2) =
     -- if the value was written orignally with the same type.
     | low_nat  `mod` 8 == 0
     , high_nat `mod` 8 == 0 =
-      do blk0   <- natLit sym 0
+      do blk0   <- intLit sym 0
          -- TODO: Why won't this pattern match fail?
          Just LeqProof <- return $ isPosNat (addNat high_w' low_w')
          let ub1 = UB.PointerIntCast (RV (LLVMPointer blk_low low))   low_tp
              ub2 = UB.PointerIntCast (RV (LLVMPointer blk_high high)) high_tp
              annUB = annotateUB sym (memOpCallStack errCtx)
-         predLow       <- annUB ub1 =<< natEq sym blk_low blk0
-         predHigh      <- annUB ub2 =<< natEq sym blk_high blk0
+         predLow       <- annUB ub1 =<< intEq sym blk_low blk0
+         predHigh      <- annUB ub2 =<< intEq sym blk_high blk0
          bv            <- W4I.bvConcat sym high low
 
          p' <- andPred sym p1 =<< andPred sym p2 =<< andPred sym predLow predHigh
@@ -635,7 +635,7 @@ consArray sym _ (NoErr p1 hd) (NoErr p2 (LLVMValZero (StorageType (Array m tp) _
 
 consArray sym _ (NoErr p1 (LLVMValInt blk off)) (NoErr p2 (LLVMValString bs))
   | Just Refl <- testEquality (bvWidth off) (knownNat @8)
-  , Just 0    <- asNat blk
+  , Just 0    <- asInteger blk
   , Just bv   <- asBV off
   = do p' <- andPred sym p1 p2
        return $ NoErr p' (LLVMValString (BS.cons (fromInteger (BV.asUnsigned bv)) bs))
@@ -783,7 +783,7 @@ selectLowBv sym errCtx low hi (NoErr p (LLVMValInt blk bv))
   , Just LeqProof       <- isPosNat low_w
   , Just Refl           <- testEquality (addNat low_w hi_w) w
   , Just LeqProof       <- testLeq low_w w =
-      do pz  <- natEq sym blk =<< natLit sym 0
+      do pz  <- intEq sym blk =<< intLit sym 0
          bv' <- bvSelect sym (knownNat :: NatRepr 0) low_w bv
          let ub = UB.PointerIntCast (RV (LLVMPointer blk bv)) tp
          p' <- andPred sym p =<< annotateUB sym (memOpCallStack errCtx) ub pz
@@ -818,7 +818,7 @@ selectHighBv sym errCtx low hi (NoErr p (LLVMValInt blk bv))
   , Just (Some (hi_w))  <- someNat (Bytes.bytesToBits hi)
   , Just LeqProof <- isPosNat hi_w
   , Just Refl <- testEquality (addNat low_w hi_w) w =
-    do pz <-  natEq sym blk =<< natLit sym 0
+    do pz <-  intEq sym blk =<< intLit sym 0
        bv' <- bvSelect sym low_w hi_w bv
        let ub = UB.PointerIntCast (RV (LLVMPointer blk bv)) tp
        p' <- andPred sym p =<< annotateUB sym (memOpCallStack errCtx) ub pz
@@ -852,7 +852,7 @@ arrayElt sym _ sz tp idx (NoErr p (LLVMValString bs))
   , 0 <= idx
   , idx < sz
   , tp == Type.bitvectorType (Bytes.Bytes 1)
-  = do blk <- natLit sym 0
+  = do blk <- intLit sym 0
        off <- bvLit sym (knownNat @8) (BV.word8 (BS.index bs (fromIntegral idx)))
        return $ NoErr p (LLVMValInt blk off)
 
@@ -957,9 +957,9 @@ muxLLVMVal sym = merge sym muxval
       LLVMValString bs -> muxzero cond tpz =<< Value.explodeStringValue sym bs
 
       LLVMValInt base off ->
-        do zbase <- W4I.natLit sym 0
+        do zbase <- W4I.intLit sym 0
            zoff  <- W4I.bvZero sym (W4I.bvWidth off)
-           base' <- W4I.natIte sym cond zbase base
+           base' <- W4I.intIte sym cond zbase base
            off'  <- W4I.bvIte sym cond zoff off
            return $ LLVMValInt base' off'
       LLVMValFloat Value.SingleSize x ->
@@ -990,7 +990,7 @@ muxLLVMVal sym = merge sym muxval
 
     muxval cond (LLVMValInt base1 off1) (LLVMValInt base2 off2)
       | Just Refl <- testEquality (bvWidth off1) (bvWidth off2)
-      = do base <- liftIO $ natIte sym cond base1 base2
+      = do base <- liftIO $ intIte sym cond base1 base2
            off  <- liftIO $ bvIte sym cond off1 off2
            pure $ LLVMValInt base off
 

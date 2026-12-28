@@ -88,7 +88,6 @@ module Lang.Crucible.LLVM.MemModel.Pointer
 import           Control.Monad ((<=<), guard)
 import           Data.Map (Map)
 import qualified Data.Map as Map (lookup)
-import           Numeric.Natural
 import           Prettyprinter
 import qualified Prettyprinter as PP
 
@@ -120,14 +119,14 @@ import           Lang.Crucible.LLVM.MemModel.Options
 
 data LLVMPointer sym w =
   -- |A pointer is a base point offset.
-  LLVMPointer (SymNat sym) (SymBV sym w)
+  LLVMPointer (SymInteger sym) (SymBV sym w)
 
-deriving instance (Show (SymNat sym), Show (SymBV sym w)) => Show (LLVMPointer sym w)
+deriving instance (Show (SymInteger sym), Show (SymBV sym w)) => Show (LLVMPointer sym w)
 
 -- | Retrieve this pointer\'s block number.
 --
 -- Use of this function is discouraged, as it is abstraction-breaking.
-llvmPointerBlock :: LLVMPtr sym w -> SymNat sym
+llvmPointerBlock :: LLVMPtr sym w -> SymInteger sym
 llvmPointerBlock (LLVMPointer blk _) = blk
 
 -- | Retrieve this pointer\'s offset.
@@ -158,7 +157,7 @@ instance (IsSymInterface sym) => IntrinsicClass sym "LLVM_pointer" where
 
 -- | Alternative to the 'LLVMPointer' pattern synonym, this function can be used as a view
 --   constructor instead to silence incomplete pattern warnings.
-llvmPointerView :: LLVMPtr sym w -> (SymNat sym, SymBV sym w)
+llvmPointerView :: LLVMPtr sym w -> (SymInteger sym, SymBV sym w)
 llvmPointerView (LLVMPointer blk off) = (blk, off)
 
 -- | Compute the width of a pointer value.
@@ -168,7 +167,7 @@ ptrWidth (LLVMPointer _blk bv) = bvWidth bv
 -- | Convert a raw bitvector value into an LLVM pointer value.
 llvmPointer_bv :: IsSymInterface sym => sym -> SymBV sym w -> IO (LLVMPtr sym w)
 llvmPointer_bv sym bv =
-  do blk0 <- natLit sym 0
+  do blk0 <- intLit sym 0
      return (LLVMPointer blk0 bv)
 
 -- | Produce the distinguished null pointer value.
@@ -194,7 +193,7 @@ concLLVMPtr ::
   RegValue sym (LLVMPointerType w) ->
   IO (ConcLLVMPtr w)
 concLLVMPtr conc (LLVMPointer blk off) =
-  do concBlk <- conc (natToIntegerPure blk)
+  do concBlk <- conc blk
      concOff <- conc off
      pure (ConcLLVMPtr concBlk concOff (bvWidth off))
 
@@ -205,7 +204,7 @@ concLLVMPtrToSymbolic ::
   ConcLLVMPtr w ->
   IO (RegValue sym (LLVMPointerType w))
 concLLVMPtrToSymbolic sym (ConcLLVMPtr concBlk concOff w) = do
-  symBlk <- integerToNat sym =<< intLit sym concBlk
+  symBlk <- intLit sym concBlk
   symOff <- bvLit sym w concOff
   pure (LLVMPointer symBlk symOff)
 
@@ -289,7 +288,7 @@ muxLLVMPtr ::
   LLVMPtr sym w ->
   IO (LLVMPtr sym w)
 muxLLVMPtr sym p (LLVMPointer b1 off1) (LLVMPointer b2 off2) =
-  do b   <- natIte sym p b1 b2
+  do b   <- intIte sym p b1 b2
      off <- bvIte sym p off1 off2
      return $ LLVMPointer b off
 
@@ -311,7 +310,7 @@ ptrSameAlloc ::
   LLVMPtr sym w ->
   IO (Pred sym)
 ptrSameAlloc sym (LLVMPointer base1 _off1) (LLVMPointer base2 _off2) =
-  natEq sym base1 base2
+  intEq sym base1 base2
 
 -- | Test whether two pointers are equal.
 ptrEq :: (1 <= w, IsSymInterface sym)
@@ -321,7 +320,7 @@ ptrEq :: (1 <= w, IsSymInterface sym)
       -> LLVMPtr sym w
       -> IO (Pred sym)
 ptrEq sym _w (LLVMPointer base1 off1) (LLVMPointer base2 off2) =
-  do p1 <- natEq sym base1 base2
+  do p1 <- intEq sym base1 base2
      p2 <- bvEq sym off1 off2
      andPred sym p1 p2
 
@@ -338,15 +337,15 @@ ptrLe :: (1 <= w, IsSymInterface sym, ?memOpts :: MemOptions)
       -> IO (Pred sym, Pred sym)
 ptrLe sym _w (LLVMPointer base1 off1) (LLVMPointer base2 off2)
   | laxPointerOrdering ?memOpts
-  = do plt <- natLt sym base1 base2
-       peq <- natEq sym base1 base2
+  = do plt <- intLt sym base1 base2
+       peq <- intEq sym base1 base2
        bvle <- bvUle sym off1 off2
 
        p <- orPred sym plt =<< andPred sym peq bvle
        return (p, truePred sym)
 
   | otherwise
-  = do peq <- natEq sym base1 base2
+  = do peq <- intEq sym base1 base2
        bvle <- bvUle sym off1 off2
        return (bvle, peq)
 
@@ -369,7 +368,7 @@ ptrDiff :: (1 <= w, IsSymInterface sym)
         -> LLVMPtr sym w
         -> IO (SymBV sym w, Pred sym)
 ptrDiff sym _w (LLVMPointer base1 off1) (LLVMPointer base2 off2) =
-  (,) <$> bvSub sym off1 off2 <*> natEq sym base1 base2
+  (,) <$> bvSub sym off1 off2 <*> intEq sym base1 base2
 
 -- | Subtract an offset from a pointer.
 ptrSub :: (1 <= w, IsSymInterface sym)
@@ -394,7 +393,7 @@ ptrIsBv ::
   LLVMPtr sym w ->
   IO (Pred sym)
 ptrIsBv sym (LLVMPointer blk _off) =
-  natEq sym blk =<< natLit sym 0
+  intEq sym blk =<< intLit sym 0
 
 -- | Test if a pointer value is the null pointer.
 ptrIsNull :: (1 <= w, IsSymInterface sym)
@@ -403,15 +402,15 @@ ptrIsNull :: (1 <= w, IsSymInterface sym)
           -> LLVMPtr sym w
           -> IO (Pred sym)
 ptrIsNull sym w (LLVMPointer blk off) =
-  do pblk <- natEq sym blk =<< natLit sym 0
+  do pblk <- intEq sym blk =<< intLit sym 0
      poff <- bvEq sym off =<< bvLit sym (bvWidth off) (BV.zero w)
      andPred sym pblk poff
 
 ppPtr :: IsExpr (SymExpr sym) => LLVMPtr sym wptr -> Doc ann
 ppPtr (llvmPointerView -> (blk, bv))
-  | Just 0 <- asNat blk = printSymExpr bv
+  | Just 0 <- asInteger blk = printSymExpr bv
   | otherwise =
-     let blk_doc = printSymNat blk
+     let blk_doc = printSymExpr blk
          off_doc = printSymExpr bv
       in pretty "(" <> blk_doc <> pretty "," <+> off_doc <> pretty ")"
 
@@ -449,10 +448,10 @@ ppLLVMPointerIntrinsicType fallback symbRepr tyCtx =
 -- for friendly error messages.
 isGlobalPointer ::
   forall sym w. (IsSymInterface sym) =>
-  Map Natural L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
+  Map Integer L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
   LLVMPtr sym w -> Maybe L.Symbol
 isGlobalPointer symbolMap needle =
-  do n <- asNat (llvmPointerBlock needle)
+  do n <- asInteger (llvmPointerBlock needle)
      z <- asBV (llvmPointerOffset needle)
      guard (BV.asUnsigned z == 0)
      Map.lookup n symbolMap
@@ -460,7 +459,7 @@ isGlobalPointer symbolMap needle =
 -- | For when you don't know @1 <= w@
 isGlobalPointer' ::
   forall sym w. (IsSymInterface sym) =>
-  Map Natural L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
+  Map Integer L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
   LLVMPtr sym w -> Maybe L.Symbol
 isGlobalPointer' symbolMap needle =
   case testLeq (knownNat :: NatRepr 1) (ptrWidth needle) of
@@ -473,9 +472,8 @@ annotatePointerBlock ::
   LLVMPtr sym w ->
   IO (SymAnnotation sym BaseIntegerType, LLVMPointer sym w)
 annotatePointerBlock sym (LLVMPointer blk off) =
-  do (annotation, annotatedBlkInt) <- annotateTerm sym =<< natToInteger sym blk
-     annotatedBlkNat <- integerToNat sym annotatedBlkInt
-     pure (annotation, LLVMPointer annotatedBlkNat off)
+  do (annotation, annotatedBlkInt) <- annotateTerm sym blk
+     pure (annotation, LLVMPointer annotatedBlkInt off)
 
 annotatePointerOffset ::
   forall sym w. (IsSymInterface sym) =>

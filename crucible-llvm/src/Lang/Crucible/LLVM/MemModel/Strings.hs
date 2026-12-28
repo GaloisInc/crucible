@@ -127,7 +127,7 @@ storeNullTerminatedString ::
   IO (LCLM.MemImpl sym)
 storeNullTerminatedString bak mem ptr bytesBvs = do
   let sym = LCB.backendGetSym bak
-  zeroNat <- WI.natLit sym 0
+  zeroNat <- WI.intLit sym 0
   let bytes = Vec.map (Mem.LLVMValInt zeroNat) bytesBvs
   let val = Mem.LLVMValArray (Mem.bitvectorType 1) bytes
   let storTy = Mem.llvmValStorableType @sym val

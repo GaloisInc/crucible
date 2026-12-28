@@ -50,7 +50,6 @@ import           Lens.Micro.Extras (view)
 
 import           Data.List (intersperse)
 import           Data.Maybe (fromMaybe, mapMaybe)
-import           Numeric.Natural
 import           Prettyprinter
 
 import qualified Data.BitVector.Sized as BV
@@ -88,12 +87,12 @@ instance TestEquality FloatSize where
 --   the LLVM heap.
 data LLVMVal sym where
   -- | NOTE! The ValInt constructor uniformly represents both pointers and
-  -- raw bitvector values.  The 'SymNat' value is an allocation block number
+  -- raw bitvector values.  The 'SymInteger' value is an allocation block number
   -- that identifies specific allocations.  The block number '0' is special,
   -- and indicates that this value is actually a bitvector.  Non-zero block
   -- numbers correspond to pointer values, where the 'SymBV' value is an
   -- offset from the base pointer of the allocation.
-  LLVMValInt :: (1 <= w) => SymNat sym -> SymBV sym w -> LLVMVal sym
+  LLVMValInt :: (1 <= w) => SymInteger sym -> SymBV sym w -> LLVMVal sym
   LLVMValFloat :: FloatSize fi -> SymInterpretedFloat sym fi -> LLVMVal sym
   LLVMValStruct :: Vector (Field StorageType, LLVMVal sym) -> LLVMVal sym
   LLVMValArray :: StorageType -> Vector (LLVMVal sym) -> LLVMVal sym
@@ -136,7 +135,7 @@ freshLLVMVal sym tp =
       case mkNatRepr (bytesToBits bytes) of
         Some repr ->
           case isPosNat repr of
-            Just LeqProof -> LLVMValInt <$> natLit sym 0
+            Just LeqProof -> LLVMValInt <$> intLit sym 0
                                         <*> freshConstant sym emptySymbol (BaseBVRepr repr)
             Nothing -> panic "freshLLVMVal" ["Non-positive value inside Bytes"]
     Float      -> LLVMValFloat SingleSize <$> freshFloatConstant sym emptySymbol SingleFloatRepr
@@ -171,12 +170,12 @@ zeroInt ::
   IsSymInterface sym =>
   sym ->
   Bytes ->
-  (forall w. (1 <= w) => Maybe (SymNat sym, SymBV sym w) -> IO a) ->
+  (forall w. (1 <= w) => Maybe (SymInteger sym, SymBV sym w) -> IO a) ->
   IO a
 zeroInt sym bytes k
    | Some w <- mkNatRepr (bytesToBits bytes)
    , Just LeqProof <- isPosNat w
-   =   do blk <- natLit sym 0
+   =   do blk <- intLit sym 0
           bv  <- bvZero sym w
           k (Just (blk, bv))
 zeroInt _ _ k = k @1 Nothing
@@ -187,7 +186,7 @@ zeroInt _ _ k = k @1 Nothing
 -- 'ppLLVMValWithGlobals'.
 ppLLVMVal ::
   (Applicative f, IsExpr (SymExpr sym)) =>
-  (forall w. SymNat sym -> SymBV sym w -> f (Maybe (Doc ann)))
+  (forall w. SymInteger sym -> SymBV sym w -> f (Maybe (Doc ann)))
     {- ^ Printing of pointers -} ->
   LLVMVal sym ->
   f (Doc ann)
@@ -203,7 +202,7 @@ ppLLVMVal ppInt =
       (LLVMValInt blk w) -> fromMaybe otherDoc <$> ppInt blk w
         where
           otherDoc =
-            case asNat blk of
+            case asInteger blk of
               Just 0 ->
                 case (asBV w) of
                   (Just (BV.BV unsigned)) -> pretty $ unwords $
@@ -248,12 +247,12 @@ ppLLVMValWithGlobals ::
   forall sym ann.
   (IsSymInterface sym) =>
   sym ->
-  Map Natural L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
+  Map Integer L.Symbol {- ^ c.f. 'memImplSymbolMap' -} ->
   LLVMVal sym ->
   Doc ann
 ppLLVMValWithGlobals _sym symbolMap = runIdentity . ppLLVMVal ppInt
   where
-    ppInt :: forall w. SymNat sym -> SymBV sym w -> Identity (Maybe (Doc ann))
+    ppInt :: forall w. SymInteger sym -> SymBV sym w -> Identity (Maybe (Doc ann))
     ppInt allocNum offset =
       pure (ppSymbol <$> isGlobalPointer' @sym symbolMap (LLVMPointer allocNum offset))
     ppSymbol (L.Symbol symb) = pretty ('@' : symb)
@@ -268,7 +267,7 @@ instance IsExpr (SymExpr sym) => Show (LLVMVal sym) where
   show (LLVMValPoison tp) = "<poison : " ++ show tp ++ ">"
   show (LLVMValString  _) = "<string>"
   show (LLVMValInt blk w)
-    | Just 0 <- asNat blk = "<int" ++ show (bvWidth w) ++ ">"
+    | Just 0 <- asInteger blk = "<int" ++ show (bvWidth w) ++ ">"
     | otherwise = "<ptr " ++ show (bvWidth w) ++ ">"
   show (LLVMValFloat SingleSize _) = "<float>"
   show (LLVMValFloat DoubleSize _) = "<double>"
@@ -322,7 +321,7 @@ zeroExpandLLVMVal sym (StorageType tpf _sz) =
         Some (repr :: NatRepr w) ->
           case testNatCases (knownNat @0) repr of
             NatCaseLT (LeqProof :: LeqProof 1 w) ->
-              LLVMValInt <$> natLit sym 0 <*> bvZero sym repr
+              LLVMValInt <$> intLit sym 0 <*> bvZero sym repr
             NatCaseEQ -> panic "zeroExpandLLVMVal" ["Zero value inside Bytes"]
             NatCaseGT (LeqProof :: LeqProof (w + 1) 0) ->
               panic "zeroExpandLLVMVal" ["Impossible: (w + 1) </= 0"]
@@ -382,7 +381,7 @@ testEqual sym v1 v2 =
       case testEquality (bvWidth off1) (bvWidth off2) of
         Nothing   -> false
         Just Refl ->
-          natEq sym blk1 blk2 >>= \p1 ->
+          intEq sym blk1 blk2 >>= \p1 ->
             Just <$> (andPred sym p1 =<< bvEq sym off1 off2)
     (LLVMValFloat (sz1 :: FloatSize fi1) flt1, LLVMValFloat sz2 flt2) ->
       case testEquality sz1 sz2 of
@@ -431,7 +430,7 @@ testEqual sym v1 v2 =
 explodeStringValue :: forall sym. (IsExprBuilder sym, IsInterpretedFloatExprBuilder sym) =>
   sym -> ByteString -> IO (LLVMVal sym)
 explodeStringValue sym bs =
-  do blk <- natLit sym 0
+  do blk <- intLit sym 0
      vs <- V.generateM (BS.length bs)
               (\i -> LLVMValInt blk <$> bvLit sym (knownNat @8) (BV.word8 (BS.index bs i)))
      pure (LLVMValArray (bitvectorType (Bytes 1)) vs)

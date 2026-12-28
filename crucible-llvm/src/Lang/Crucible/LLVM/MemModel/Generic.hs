@@ -90,7 +90,6 @@ import qualified Data.IntMap as IntMap
 import           Data.Monoid
 import           Data.Text (Text)
 import           Lens.Micro ((^.), (.~), (%~))
-import           Numeric.Natural
 import           Prettyprinter
 import           Lang.Crucible.Panic (panic)
 import qualified Data.Vector as V
@@ -432,7 +431,7 @@ readMemSet sym w end mop (LLVMPointer blk off) tp d byte sz readPrev =
                   o' <- liftIO $ bvLit sym w (bytesToBV w o)
                   readPrev tp' (LLVMPointer blk o')
                 subFn (InRange   _o tp') = do
-                  blk0 <- liftIO $ natLit sym 0
+                  blk0 <- liftIO $ intLit sym 0
                   let val = LLVMValInt blk0 byte
                   let b   = Partial.totalLLVMVal sym val
                   liftIO $ genValueCtor sym end mop (memsetValue b tp')
@@ -450,7 +449,7 @@ readMemSet sym w end mop (LLVMPointer blk off) tp d byte sz readPrev =
                   do o' <- liftIO $ genOffsetExpr sym w varFn o
                      readPrev tp' (LLVMPointer blk o')
                 subFn (InRange _o tp') = liftIO $
-                  do blk0 <- natLit sym 0
+                  do blk0 <- intLit sym 0
                      let val = LLVMValInt blk0 byte
                      let b = Partial.totalLLVMVal sym val
                      genValueCtor sym end mop (memsetValue b tp')
@@ -579,7 +578,7 @@ readMemArrayStore sym w end mop (LLVMPointer blk read_off) tp write_off arr size
       loadFn base tp' = liftIO $ do
         let loadArrayByteFn :: Offset -> IO (PartLLVMVal sym)
             loadArrayByteFn off = do
-              blk0 <- natLit sym 0
+              blk0 <- intLit sym 0
               idx <- bvAdd sym base =<< bvLit sym w (bytesToBV w off)
               byte <- arrayLookup sym arr $ Ctx.singleton idx
               return $ Partial.totalLLVMVal sym $ LLVMValInt blk0 byte
@@ -747,7 +746,7 @@ readMem sym w gsym l tp alignment m = do
     Just (ok, arr, _arr_sz) | Just True <- asConstantPred ok -> do
       let loadArrayByteFn :: Offset -> IO (PartLLVMVal sym)
           loadArrayByteFn off = do
-            blk0 <- natLit sym 0
+            blk0 <- intLit sym 0
             idx <- bvAdd sym (llvmPointerOffset l)
               =<< bvLit sym w (bytesToBV w off)
             byte <- arrayLookup sym arr $ Ctx.singleton idx
@@ -766,16 +765,16 @@ readMem sym w gsym l tp alignment m = do
               part_val'
 
 data CacheEntry sym w =
-  CacheEntry !(StorageType) !(SymNat sym) !(SymBV sym w)
+  CacheEntry !(StorageType) !(SymInteger sym) !(SymBV sym w)
 
 instance (TestEquality (SymExpr sym)) => Eq (CacheEntry sym w) where
   (CacheEntry tp1 blk1 off1) == (CacheEntry tp2 blk2 off2) =
-    tp1 == tp2 && (blk1 == blk2) && (isJust $ testEquality off1 off2)
+    tp1 == tp2 && isJust (testEquality blk1 blk2) && (isJust $ testEquality off1 off2)
 
 instance IsSymInterface sym => Ord (CacheEntry sym w) where
   compare (CacheEntry tp1 blk1 off1) (CacheEntry tp2 blk2 off2) =
     compare tp1 tp2
-      `mappend` compare blk1 blk2
+      `mappend` toOrdering (compareF blk1 blk2)
       `mappend` toOrdering (compareF off1 off2)
 
 toCacheEntry :: StorageType -> LLVMPtr sym w -> CacheEntry sym w
@@ -866,7 +865,7 @@ readMem' sym w end gsym l0 origMem tp0 alignment (MemWrites ws) =
                             MemStore v stp storeAlign -> readMemStore sym w end mop l tp d v stp alignment storeAlign readPrev
                             MemArrayStore arr sz -> readMemArrayStore sym w end mop l tp d arr sz readPrev
                             MemInvalidate msg sz -> readMemInvalidate sym w end mop l tp d msg sz readPrev
-                    sameBlock <- liftIO $ natEq sym blk1 blk2
+                    sameBlock <- liftIO $ intEq sym blk1 blk2
                     case asConstantPred sameBlock of
                       Just True  -> do
                         result <- readCurrent
@@ -960,12 +959,12 @@ memWritesChunkAt ::
   [MemWrite sym]
 memWritesChunkAt ptr = \case
   MemWritesChunkIndexed indexed_writes
-    | Just blk <- asNat (llvmPointerBlock ptr) ->
+    | Just blk <- asInteger (llvmPointerBlock ptr) ->
       IntMap.findWithDefault [] (fromIntegral blk) indexed_writes
     | otherwise -> IntMap.foldr (++) [] indexed_writes
   MemWritesChunkFlat flat_writes -> flat_writes
 
-memWritesAtConstant :: Natural -> MemWrites sym -> [MemWrite sym]
+memWritesAtConstant :: Integer -> MemWrites sym -> [MemWrite sym]
 memWritesAtConstant blk (MemWrites writes) = foldMap
   (\case
     MemWritesChunkIndexed indexed_writes ->
@@ -1196,7 +1195,7 @@ notAliasable ::
   Mem sym ->
   IO (Pred sym)
 notAliasable sym (llvmPointerView -> (blk1, _)) (llvmPointerView -> (blk2, _)) mem =
-  do p0 <- natEq sym blk1 blk2
+  do p0 <- intEq sym blk1 blk2
      (wasAllocated1, notFreed1) <- isAllocatedGeneric sym isMutable blk1 (memAllocs mem)
      (wasAllocated2, notFreed2) <- isAllocatedGeneric sym isMutable blk2 (memAllocs mem)
      allocated1 <- andPred sym wasAllocated1 notFreed1
@@ -1286,7 +1285,7 @@ writeMemWithAllocationCheck is_allocated sym w gsym ptr tp alignment val mem = d
     -- writing the updated SMT array in the memory
     Just (ok, arr, arr_sz) | Just True <- asConstantPred ok
                            , case val of
-                               LLVMValInt block _ -> (asNat block) == (Just 0)
+                               LLVMValInt block _ -> (asInteger block) == (Just 0)
                                _ -> True -> do
       let -- Return @Just value@ if we have successfully loaded a value and
           -- should update the corresponding index in the array with that
@@ -1526,7 +1525,7 @@ invalidateMem sym w ptr msg sz m =
 -- | Allocate a new empty memory region.
 allocMem :: (1 <= w) =>
             AllocType -- ^ Type of allocation
-         -> Natural -- ^ Block id for allocation
+         -> Integer -- ^ Block id for allocation
          -> Maybe (SymBV sym w) -- ^ Size
          -> Alignment
          -> Mutability -- ^ Is block read-only
@@ -1541,7 +1540,7 @@ allocAndWriteMem ::
   (1 <= w, IsExprBuilder sym) =>
   sym -> NatRepr w ->
   AllocType   {- ^ Type of allocation -}      ->
-  Natural     {- ^ Block id for allocation -} ->
+  Integer     {- ^ Block id for allocation -} ->
   StorageType                                 ->
   Alignment                                   ->
   Mutability  {- ^ Is block read-only -}      ->
@@ -1550,7 +1549,7 @@ allocAndWriteMem ::
   Mem sym -> IO (Mem sym)
 allocAndWriteMem sym w a b tp alignment mut loc v m =
   do sz <- bvLit sym w (bytesToBV w (typeEnd 0 tp))
-     base <- natLit sym b
+     base <- intLit sym b
      off <- bvZero sym w
      let p = LLVMPointer base off
      return (m & allocMem a b (Just sz) alignment mut loc
@@ -1654,7 +1653,7 @@ mergeMem c x y =
 -- to the solver and get (overapproximate) concrete answers.
 
 data SomeAlloc sym =
-  forall w. (1 <= w) => SomeAlloc AllocType Natural (Maybe (SymBV sym w)) Mutability Alignment String
+  forall w. (1 <= w) => SomeAlloc AllocType Integer (Maybe (SymBV sym w)) Mutability Alignment String
 
 instance IsSymInterface sym => Eq (SomeAlloc sym) where
   SomeAlloc x_atp x_base x_sz x_mut x_alignment x_loc == SomeAlloc y_atp y_base y_sz y_mut y_alignment y_loc = do
@@ -1672,7 +1671,7 @@ ppSomeAlloc (SomeAlloc atp base sz mut alignment loc) =
 possibleAllocs ::
   forall sym .
   (IsSymInterface sym) =>
-  Natural              ->
+  Integer              ->
   Mem sym              ->
   [SomeAlloc sym]
 possibleAllocs n mem =
@@ -1716,7 +1715,7 @@ asMemAllocationArrayStore ::
   Mem sym ->
   IO (Maybe (Pred sym, SymArray sym (SingleCtx (BaseBVType w)) (BaseBVType 8), (SymBV sym w)))
 asMemAllocationArrayStore sym w ptr mem
-  | Just blk_no <- asNat (llvmPointerBlock ptr)
+  | Just blk_no <- asInteger (llvmPointerBlock ptr)
   , memMemberArrayBlock (llvmPointerBlock ptr) mem
   , [SomeAlloc _ _ (Just sz) _ _ _] <- List.nub (possibleAllocs blk_no mem)
   , Just Refl <- testEquality w (bvWidth sz) =
@@ -1739,7 +1738,7 @@ asMemMatchingArrayStore ::
   Mem sym ->
   IO (Maybe (Pred sym, SymArray sym (SingleCtx (BaseBVType w)) (BaseBVType 8)))
 asMemMatchingArrayStore sym w ptr sz mem
-  | Just blk_no <- asNat (llvmPointerBlock ptr)
+  | Just blk_no <- asInteger (llvmPointerBlock ptr)
   , memMemberArrayBlock (llvmPointerBlock ptr) mem
   , Just off <- asBV (llvmPointerOffset ptr) = do
     --putStrLn $ "asMemMatchingArrayStore: ptr=" ++ show (blk_no, off) ++ " sz=" ++ show (printSymExpr sz)
@@ -1751,7 +1750,7 @@ findArrayStore ::
   (IsSymInterface sym, 1 <= w) =>
   sym ->
   NatRepr w ->
-  Natural ->
+  Integer ->
   BV w ->
   SymBV sym w ->
   MemoIO IO (Maybe (Pred sym, SymArray sym (SingleCtx (BaseBVType w)) (BaseBVType 8))) ->
@@ -1765,7 +1764,7 @@ findArrayStore sym w blk_no off sz memo_cont = \case
 
    case head_mem_write of
     MemWrite write_ptr write_source
-      | Just write_blk_no <- asNat (llvmPointerBlock write_ptr)
+      | Just write_blk_no <- asInteger (llvmPointerBlock write_ptr)
       , blk_no == write_blk_no
       , Just Refl <- testEquality w (ptrWidth write_ptr)
       , Just write_off <- asBV (llvmPointerOffset write_ptr)
@@ -1774,7 +1773,7 @@ findArrayStore sym w blk_no off sz memo_cont = \case
         ok <- bvEq sym sz arr_store_sz
         return (Just (ok, arr))
 
-      | Just write_blk_no <- asNat (llvmPointerBlock write_ptr)
+      | Just write_blk_no <- asInteger (llvmPointerBlock write_ptr)
       , blk_no == write_blk_no
       , Just Refl <- testEquality w (ptrWidth write_ptr)
       , Just write_off <- asBV (llvmPointerOffset write_ptr)
@@ -1783,11 +1782,11 @@ findArrayStore sym w blk_no off sz memo_cont = \case
       , Just mem_copy_sz_bv <- asBV mem_copy_sz
       , BV.ule write_off off
       , BV.ule (BV.add w off sz_bv) (BV.add w write_off mem_copy_sz_bv)
-      , Just src_blk_no <- asNat (llvmPointerBlock src_ptr)
+      , Just src_blk_no <- asInteger (llvmPointerBlock src_ptr)
       , Just src_off <- asBV (llvmPointerOffset src_ptr) ->
         findArrayStore sym w src_blk_no (BV.add w src_off $ BV.sub w off write_off) sz memo_cont tail_mem_writes
 
-      | Just write_blk_no <- asNat (llvmPointerBlock write_ptr)
+      | Just write_blk_no <- asInteger (llvmPointerBlock write_ptr)
       , blk_no == write_blk_no
       , Just Refl <- testEquality w (ptrWidth write_ptr)
       , Just write_off <- asBV (llvmPointerOffset write_ptr)
@@ -1799,7 +1798,7 @@ findArrayStore sym w blk_no off sz memo_cont = \case
         arr <- constantArray sym (Ctx.singleton $ BaseBVRepr w) val
         return $ Just (truePred sym, arr)
 
-      | Just write_blk_no <- asNat (llvmPointerBlock write_ptr)
+      | Just write_blk_no <- asInteger (llvmPointerBlock write_ptr)
       , blk_no == write_blk_no
       , Just Refl <- testEquality w (ptrWidth write_ptr)
       , Just write_off <- asBV (llvmPointerOffset write_ptr) -> do
@@ -1814,7 +1813,7 @@ findArrayStore sym w blk_no off sz memo_cont = \case
               findArrayStore sym w blk_no off sz memo_cont tail_mem_writes
           _ -> return Nothing
 
-      | Just write_blk_no <- asNat (llvmPointerBlock write_ptr)
+      | Just write_blk_no <- asInteger (llvmPointerBlock write_ptr)
       , blk_no /= write_blk_no ->
         findArrayStore sym w blk_no off sz memo_cont tail_mem_writes
 
