@@ -1,6 +1,6 @@
 (defun @test-ptr () (Ptr 64)
   (start start:
-    (let blk0 (the Nat 0))
+    (let blk0 (the Integer 0))
     (let off0 (bv 64 0))
     (let p0 (ptr 64 blk0 off0))
     (let p (ptr-ite 64 #t p0 p0))
@@ -13,7 +13,7 @@
     (let b (ptr-add-offset a sz))
     (let c (ptr-sub b a))
 
-    (let vblk0 (the Nat 0))
+    (let vblk0 (the Integer 0))
     (let voff0 (bv 8 255))
     (let v0 (ptr 8 vblk0 voff0))
     (store none i8 a v0)

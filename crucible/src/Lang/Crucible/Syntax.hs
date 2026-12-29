@@ -220,6 +220,9 @@ instance NumExpr e NatType where
 instance LitExpr e IntegerType Integer where
   litExpr x = app (IntLit x)
 
+instance EqExpr e IntegerType where
+  x .== y = app (IntEq x y)
+
 ------------------------------------------------------------------------
 -- ConvertableToNat
 

@@ -157,7 +157,7 @@ data FixpointRecord sym blocks = forall args.
   , fixpointRegMap :: C.RegMap sym args
 
     -- | Triples are (blockId, offset, size) to bitvector-typed entries ( bitvector only/not pointers )
-  , fixpointMemSubstitution :: Map (Natural, Natural, Natural) (MemFixpointEntry sym, C.StorageType)
+  , fixpointMemSubstitution :: Map (Integer, Natural, Natural) (MemFixpointEntry sym, C.StorageType)
 
     -- | Condition which, when true, stays in the loop. This is captured when the (unique, by assumption)
     --   symbolic branch that exits the loop is encountered. This condition is updated on each iteration
@@ -194,12 +194,12 @@ joinRegEntry sym left right = case C.regType left of
   C.LLVMPointerRepr w
 
       -- special handling for "don't care" registers coming from Macaw
-    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymNat $ C.llvmPointerBlock (C.regValue left))
+    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerBlock (C.regValue left))
     , List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerOffset (C.regValue left)) -> do
       liftIO $ ?logMessage "SimpleLoopFixpoint.joinRegEntry: cmacaw_reg"
       return left
 
-    | C.llvmPointerBlock (C.regValue left) == C.llvmPointerBlock (C.regValue right) -> do
+    | isJust (W4.testEquality (C.llvmPointerBlock (C.regValue left)) (C.llvmPointerBlock (C.regValue right))) -> do
       liftIO $ ?logMessage "SimpleLoopFixpoint.joinRegEntry: LLVMPointerRepr"
       subst <- get
       if isJust (W4.testEquality (C.llvmPointerOffset (C.regValue left)) (C.llvmPointerOffset (C.regValue right)))
@@ -385,15 +385,15 @@ loadMemJoinVariables ::
   (C.IsSymBackend sym bak, C.HasPtrWidth wptr, C.HasLLVMAnn sym, ?memOpts :: C.MemOptions) =>
   bak ->
   C.MemImpl sym ->
-  Map (Natural, Natural, Natural) (MemFixpointEntry sym, C.StorageType) ->
+  Map (Integer, Natural, Natural) (MemFixpointEntry sym, C.StorageType) ->
   IO (MapF (W4.SymExpr sym) (W4.SymExpr sym))
 loadMemJoinVariables bak mem subst =
   let sym = C.backendGetSym bak in
   MapF.fromList <$> mapM
     (\((blk, off, _sz), (MemFixpointEntry { memFixpointEntryJoinVariable = join_varaible }, storeage_type)) -> do
-      ptr <- C.LLVMPointer <$> W4.natLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth $ fromIntegral off)
+      ptr <- C.LLVMPointer <$> W4.intLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth $ fromIntegral off)
       val <- C.doLoad bak mem ptr storeage_type (C.LLVMPointerRepr $ W4.bvWidth join_varaible) C.noAlignment
-      case W4.asNat (C.llvmPointerBlock val) of
+      case W4.asInteger (C.llvmPointerBlock val) of
         Just 0 -> return $ MapF.Pair join_varaible $ C.llvmPointerOffset val
         _ -> fail $ "SimpleLoopFixpoint.loadMemJoinVariables: unexpected val:" ++ show (C.ppPtr val))
     (Map.toAscList subst)
@@ -402,14 +402,14 @@ storeMemJoinVariables ::
   (C.IsSymBackend sym bak, C.HasPtrWidth wptr, C.HasLLVMAnn sym, ?memOpts :: C.MemOptions) =>
   bak ->
   C.MemImpl sym ->
-  Map (Natural, Natural, Natural) (MemFixpointEntry sym, C.StorageType) ->
+  Map (Integer, Natural, Natural) (MemFixpointEntry sym, C.StorageType) ->
   MapF (W4.SymExpr sym) (W4.SymExpr sym) ->
   IO (C.MemImpl sym)
 storeMemJoinVariables bak mem mem_subst eq_subst =
   let sym = C.backendGetSym bak in
   foldlM
   (\mem_acc ((blk, off, _sz), (MemFixpointEntry { memFixpointEntryJoinVariable = join_varaible }, storeage_type)) -> do
-    ptr <- C.LLVMPointer <$> W4.natLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth $ fromIntegral off)
+    ptr <- C.LLVMPointer <$> W4.intLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth $ fromIntegral off)
     C.doStore bak mem_acc ptr (C.LLVMPointerRepr $ W4.bvWidth join_varaible) storeage_type C.noAlignment =<<
       C.llvmPointer_bv sym (MapF.findWithDefault join_varaible join_varaible eq_subst))
   mem
@@ -648,7 +648,7 @@ advanceFixpointState bak mem_var fixpoint_func block_id sim_state fixpoint_state
           C.MemWrites [C.MemWritesChunkIndexed mmm] -> mapM
             (\case
               (C.MemWrite ptr (C.MemStore _ storeage_type _))
-                | Just blk <- W4.asNat (C.llvmPointerBlock ptr)
+                | Just blk <- W4.asInteger (C.llvmPointerBlock ptr)
                 , Just off <- BV.asNatural <$> W4.asBV (C.llvmPointerOffset ptr) -> do
                   let sz = C.typeEnd 0 storeage_type
                   some_join_varaible <- liftIO $ case W4.mkNatRepr $ C.bytesToBits sz of
@@ -666,7 +666,7 @@ advanceFixpointState bak mem_var fixpoint_func block_id sim_state fixpoint_state
                           "SimpleLoopFixpoint.simpleLoopFixpoint"
                           ["unexpected storage type " ++ show storeage_type ++ " of size " ++ show sz]
                   return $ Just ((blk, off, fromIntegral sz), (some_join_varaible, storeage_type))
-                | Just blk <- W4.asNat (C.llvmPointerBlock ptr)
+                | Just blk <- W4.asInteger (C.llvmPointerBlock ptr)
                 , Just Refl <- W4.testEquality ?ptrWidth (C.ptrWidth ptr) -> do
                   maybe_ranges <- runMaybeT $
                     C.writeRangesMem @_ @64 sym $ C.memImplHeap header_mem_impl

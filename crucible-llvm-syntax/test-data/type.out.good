@@ -4,7 +4,7 @@
       (let int (the Int (bv 32 0)))
       (let long (the Long (bv 64 0)))
       (let pid (the PidT (bv 32 0)))
-      (let blk (the Nat 0))
+      (let blk (the Integer 0))
       (let off (bv 64 0))
       (let p (ptr 64 blk off))
       (let ptr (the Pointer p))
@@ -21,7 +21,7 @@ test-type
   % 5:15
   $2 = bVLit(64, BV 0)
   % 7:14
-  $3 = natLit(0)
+  $3 = intLit(0)
   % 9:16
   $4 = extensionApp(pointerExpr $3 $2)
   % 11:16

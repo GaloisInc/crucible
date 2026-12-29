@@ -93,7 +93,6 @@ import           Data.Set (Set)
 import qualified Data.Set as Set
 import           Data.Text (Text)
 import           Lens.Micro (Lens', lens, (^.), (.~))
-import           Numeric.Natural
 import           Prettyprinter
 
 import qualified Data.BitVector.Sized as BV
@@ -126,9 +125,9 @@ data AllocInfo sym =
 -- | Stores writeable memory allocations.
 data MemAlloc sym
     -- | A collection of consecutive basic allocations.
-  = Allocations (Map Natural (AllocInfo sym))
+  = Allocations (Map Integer (AllocInfo sym))
     -- | Freeing of the given block ID.
-  | MemFree (SymNat sym) String
+  | MemFree (SymInteger sym) String
     -- | The merger of two allocations.
   | AllocMerge (Pred sym) (MemAllocs sym) (MemAllocs sym)
 
@@ -166,11 +165,11 @@ nullMemAllocs :: MemAllocs sym -> Bool
 nullMemAllocs (MemAllocs xs) = null xs
 
 -- | Allocate a new block with the given allocation ID.
-allocMemAllocs :: Natural -> AllocInfo sym -> MemAllocs sym -> MemAllocs sym
+allocMemAllocs :: Integer -> AllocInfo sym -> MemAllocs sym -> MemAllocs sym
 allocMemAllocs blk info ma = MemAllocs [Allocations (Map.singleton blk info)] <> ma
 
 -- | Free the block with the given allocation ID.
-freeMemAllocs :: SymNat sym -> String {- ^ Location info for debugging -} -> MemAllocs sym -> MemAllocs sym
+freeMemAllocs :: SymInteger sym -> String {- ^ Location info for debugging -} -> MemAllocs sym -> MemAllocs sym
 freeMemAllocs blk loc (MemAllocs xs) = MemAllocs (MemFree blk loc : xs)
 
 muxMemAllocs :: IsExpr (SymExpr sym) => Pred sym -> MemAllocs sym -> MemAllocs sym -> MemAllocs sym
@@ -202,7 +201,7 @@ popMemAllocs (MemAllocs xs) = MemAllocs (mapMaybe popMemAlloc xs)
 possibleAllocInfo ::
   forall sym.
   IsExpr (SymExpr sym) =>
-  Natural ->
+  Integer ->
   MemAllocs sym ->
   Maybe (AllocInfo sym)
 possibleAllocInfo n (MemAllocs xs) = asum (map helper xs)
@@ -228,7 +227,7 @@ isAllocatedGeneric ::
   (IsExpr (SymExpr sym), IsExprBuilder sym) =>
   sym ->
   (AllocInfo sym -> IO (Pred sym)) ->
-  SymNat sym ->
+  SymInteger sym ->
   MemAllocs sym ->
   IO (Pred sym, Pred sym)
 isAllocatedGeneric sym inAlloc blk = go (pure (falsePred sym)) (pure (truePred sym))
@@ -238,7 +237,7 @@ isAllocatedGeneric sym inAlloc blk = go (pure (falsePred sym)) (pure (truePred s
     go fallback fallbackFreed (MemAllocs (alloc : r)) =
       case alloc of
         Allocations am ->
-          case asNat blk of
+          case asInteger blk of
             Just b -> -- concrete block number, look up entry
               case Map.lookup b am of
                 Nothing -> go fallback fallbackFreed (MemAllocs r)
@@ -248,7 +247,7 @@ isAllocatedGeneric sym inAlloc blk = go (pure (falsePred sym)) (pure (truePred s
               where
                 checkEntry a ba k =
                   do
-                     sameBlock <- natEq sym blk =<< natLit sym a
+                     sameBlock <- intEq sym blk =<< intLit sym a
                      case asConstantPred sameBlock of
                        Just True ->
                          -- This is where where this block was allocated, and it
@@ -260,7 +259,7 @@ isAllocatedGeneric sym inAlloc blk = go (pure (falsePred sym)) (pure (truePred s
                             here <- itePredM sym sameBlock (inAlloc ba) (pure fallback')
                             pure (here, fallbackFreed')
         MemFree a _ ->
-          do sameBlock <- natEq sym blk a
+          do sameBlock <- intEq sym blk a
              case asConstantPred sameBlock of
                Just True  ->
                  -- If it was freed, it also must have been allocated beforehand.
@@ -326,7 +325,7 @@ data MemWrite sym
 -- implementation is able to efficiently merge memories, but requires
 -- that one only merge memories that were identical prior to the last
 -- branch.
-data Mem sym = Mem { memEndianForm :: EndianForm, _memState :: MemState sym, memArrayBlocks :: Set Natural }
+data Mem sym = Mem { memEndianForm :: EndianForm, _memState :: MemState sym, memArrayBlocks :: Set Integer }
 
 memState :: Lens' (Mem sym) (MemState sym)
 memState = lens _memState (\s v -> s { _memState = v })
@@ -399,7 +398,7 @@ memWritesSingleton ::
   WriteSource sym w ->
   MemWrites sym
 memWritesSingleton ptr src
-  | Just blk <- asNat (llvmPointerBlock ptr)
+  | Just blk <- asInteger (llvmPointerBlock ptr)
   , isIndexableSource src =
     MemWrites
       [ MemWritesChunkIndexed $
@@ -426,13 +425,13 @@ emptyMem e = Mem { memEndianForm = e, _memState = EmptyMem 0 0 emptyChanges, mem
 memEndian :: Mem sym -> EndianForm
 memEndian = memEndianForm
 
-memInsertArrayBlock :: IsExprBuilder sym => SymNat sym -> Mem sym -> Mem sym
-memInsertArrayBlock blk mem = case asNat blk of
+memInsertArrayBlock :: IsExprBuilder sym => SymInteger sym -> Mem sym -> Mem sym
+memInsertArrayBlock blk mem = case asInteger blk of
   Just blk_no -> mem { memArrayBlocks = Set.insert blk_no (memArrayBlocks mem) }
   Nothing -> mem { memArrayBlocks = Set.empty }
 
-memMemberArrayBlock :: IsExprBuilder sym => SymNat sym -> Mem sym -> Bool
-memMemberArrayBlock blk mem = case asNat blk of
+memMemberArrayBlock :: IsExprBuilder sym => SymInteger sym -> Mem sym -> Bool
+memMemberArrayBlock blk mem = case asInteger blk of
   Just blk_no -> Set.member blk_no (memArrayBlocks mem)
   Nothing -> False
 
@@ -461,7 +460,7 @@ ppAlignment :: Alignment -> Doc ann
 ppAlignment a =
   pretty $ show (fromAlignment a) ++ "-byte-aligned"
 
-ppAllocInfo :: IsExpr (SymExpr sym) => (Natural, AllocInfo sym) -> Doc ann
+ppAllocInfo :: IsExpr (SymExpr sym) => (Integer, AllocInfo sym) -> Doc ann
 ppAllocInfo (base, AllocInfo atp sz mut alignment loc) =
   viaShow atp
   <+> pretty base
@@ -474,7 +473,7 @@ ppAlloc :: IsExpr (SymExpr sym) => MemAlloc sym -> Doc ann
 ppAlloc (Allocations xs) =
   vcat $ map ppAllocInfo (reverse (Map.assocs xs))
 ppAlloc (MemFree base loc) =
-  "Free" <+> printSymNat base <+> pretty loc
+  "Free" <+> printSymExpr base <+> pretty loc
 ppAlloc (AllocMerge c (MemAllocs x) (MemAllocs y)) =
   vcat ["Merge", ppMerge ppAlloc c x y]
 
@@ -562,11 +561,11 @@ writeRangesMemWrite ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   MemWrite sym ->
-  MaybeT IO (Map Natural [(SymBV sym w, SymBV sym w)])
+  MaybeT IO (Map Integer [(SymBV sym w, SymBV sym w)])
 writeRangesMemWrite sym = \case
   MemWrite ptr wsrc
     | Just Refl <- testEquality ?ptrWidth (ptrWidth ptr) ->
-      case asNat (llvmPointerBlock ptr) of
+      case asInteger (llvmPointerBlock ptr) of
         Just blk -> do
           sz <- writeSourceSize sym ?ptrWidth wsrc
           pure $ Map.singleton blk [(llvmPointerOffset ptr, sz)]
@@ -579,7 +578,7 @@ writeRangesMemWritesChunk ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   MemWritesChunk sym ->
-  MaybeT IO (Map Natural [(SymBV sym w, SymBV sym w)])
+  MaybeT IO (Map Integer [(SymBV sym w, SymBV sym w)])
 writeRangesMemWritesChunk sym = \case
   MemWritesChunkFlat ws -> foldl multiUnion Map.empty <$> mapM (writeRangesMemWrite sym) ws
   MemWritesChunkIndexed mp ->
@@ -589,7 +588,7 @@ writeRangesMemWrites ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   MemWrites sym ->
-  MaybeT IO (Map Natural [(SymBV sym w, SymBV sym w)])
+  MaybeT IO (Map Integer [(SymBV sym w, SymBV sym w)])
 writeRangesMemWrites sym (MemWrites ws) =
   foldl multiUnion Map.empty <$> mapM (writeRangesMemWritesChunk sym) ws
 
@@ -597,14 +596,14 @@ writeRangesMemChanges ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   MemChanges sym ->
-  MaybeT IO (Map Natural [(SymBV sym w, SymBV sym w)])
+  MaybeT IO (Map Integer [(SymBV sym w, SymBV sym w)])
 writeRangesMemChanges sym (_as, ws) = writeRangesMemWrites sym ws
 
 writeRangesMemState ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   MemState sym ->
-  MaybeT IO (Map Natural [(SymBV sym w, SymBV sym w)])
+  MaybeT IO (Map Integer [(SymBV sym w, SymBV sym w)])
 writeRangesMemState sym = \case
   EmptyMem _a _w chs -> writeRangesMemChanges sym chs
   StackFrame _a _w _nm chs st ->
@@ -619,7 +618,7 @@ writeRangesMem ::
   (IsExprBuilder sym, HasPtrWidth w) =>
   sym ->
   Mem sym ->
-  MaybeT IO ((Map Natural [(SymBV sym w, SymBV sym w)]))
+  MaybeT IO ((Map Integer [(SymBV sym w, SymBV sym w)]))
 writeRangesMem sym mem = writeRangesMemState sym $ mem ^. memState
 
 
@@ -644,7 +643,7 @@ concAlloc sym conc (Allocations m) =
   do m' <- traverse (concAllocInfo sym conc) m
      pure (MemAllocs [Allocations m'])
 concAlloc sym conc (MemFree blk loc) =
-  do blk' <- integerToNat sym =<< intLit sym =<< conc =<< natToInteger sym blk
+  do blk' <- intLit sym =<< conc blk
      pure (MemAllocs [MemFree blk' loc])
 concAlloc sym conc (AllocMerge p m1 m2) =
   do b <- conc p
@@ -665,7 +664,7 @@ concLLVMVal ::
   (forall tp. SymExpr sym tp -> IO (GroundValue tp)) ->
   LLVMVal sym -> IO (LLVMVal sym)
 concLLVMVal sym conc (LLVMValInt blk off) =
-  do blk' <- integerToNat sym =<< intLit sym =<< conc =<< natToInteger sym blk
+  do blk' <- intLit sym =<< conc blk
      off' <- concBV sym conc off
      pure (LLVMValInt blk' off')
 concLLVMVal _sym _conc (LLVMValFloat fs fi) =

@@ -82,12 +82,12 @@ data LLVMExtensionExpr :: (CrucibleType -> Type) -> (CrucibleType -> Type) where
     LLVMExtensionExpr f tp
 
   LLVM_PointerExpr ::
-    (1 <= w) => !(NatRepr w) -> !(f NatType) -> !(f (BVType w)) ->
+    (1 <= w) => !(NatRepr w) -> !(f IntegerType) -> !(f (BVType w)) ->
     LLVMExtensionExpr f (LLVMPointerType w)
 
   LLVM_PointerBlock ::
     (1 <= w) => !(NatRepr w) -> !(f (LLVMPointerType w)) ->
-    LLVMExtensionExpr f NatType
+    LLVMExtensionExpr f IntegerType
 
   LLVM_PointerOffset ::
     (1 <= w) => !(NatRepr w) -> !(f (LLVMPointerType w)) ->
@@ -249,7 +249,7 @@ instance TypeApp LLVMExtensionExpr where
       X86Expr ex             -> appType ex
       LLVM_SideConditions _ tpr _ _ -> tpr
       LLVM_PointerExpr w _ _ -> LLVMPointerRepr w
-      LLVM_PointerBlock _ _  -> NatRepr
+      LLVM_PointerBlock _ _  -> IntegerRepr
       LLVM_PointerOffset w _ -> BVRepr w
       LLVM_PointerIte w _ _ _ -> LLVMPointerRepr w
       LLVM_PoisonBV w -> BVRepr w

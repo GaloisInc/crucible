@@ -69,7 +69,6 @@ import           Lens.Micro ((^.), (.~), (%~))
 import           Numeric.Natural (Natural)
 import qualified System.IO
 
-import qualified Data.BitVector.Sized as BV
 import           Data.Parameterized.Classes
 import qualified Data.Parameterized.Context as Ctx
 import qualified Data.Parameterized.Map as MapF
@@ -131,7 +130,7 @@ instance OrdF (FixpointEntry sym) => W4.TestEquality (FixpointEntry sym) where
   testEquality x y = orderingF_refl $ compareF x y
 
 data MemLocation sym w = MemLocation
-  { memLocationBlock :: Natural
+  { memLocationBlock :: Integer
   , memLocationOffset :: W4.SymBV sym w
   , memLocationSize :: W4.SymBV sym w
   }
@@ -380,12 +379,12 @@ joinRegEntry sym left right = case C.regType left of
   C.LLVMPointerRepr w
 
       -- special handling for "don't care" registers coming from Macaw
-    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymNat $ C.llvmPointerBlock (C.regValue left))
+    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerBlock (C.regValue left))
     , List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerOffset (C.regValue left)) -> do
       liftIO $ ?logMessage "SimpleLoopFixpoint.joinRegEntry: cmacaw_reg"
       return left
 
-    | C.llvmPointerBlock (C.regValue left) == C.llvmPointerBlock (C.regValue right) -> do
+    | isJust (W4.testEquality (C.llvmPointerBlock (C.regValue left)) (C.llvmPointerBlock (C.regValue right))) -> do
       liftIO $ ?logMessage "SimpleLoopFixpoint.joinRegEntry: LLVMPointerRepr"
       subst <- get
       if isJust (W4.testEquality (C.llvmPointerOffset (C.regValue left)) (C.llvmPointerOffset (C.regValue right)))
@@ -497,7 +496,7 @@ joinMem sym mem_impl mem_writes = do
       (\case
         C.MemWrite ptr mem_source
           | Just Refl <- W4.testEquality ?ptrWidth (C.ptrWidth ptr)
-          , Just blk <- W4.asNat (C.llvmPointerBlock ptr) -> do
+          , Just blk <- W4.asInteger (C.llvmPointerBlock ptr) -> do
             sz <- maybe (fail "SimpleLoopFixpoint: unsupported MemSource") return =<<
               runMaybeT (C.writeSourceSize sym (C.ptrWidth ptr) mem_source)
             let mem_loc = MemLocation
@@ -604,7 +603,7 @@ loadMemJoinVariables bak mem subst =
       case mem_entry of
         MemStoreFixpointEntry join_variable storage_type -> do
           val <- C.doLoad bak mem ptr storage_type (C.LLVMPointerRepr $ W4.bvWidth join_variable) C.noAlignment
-          case W4.asNat (C.llvmPointerBlock val) of
+          case W4.asInteger (C.llvmPointerBlock val) of
                 Just 0 -> return $ Just $  MapF.Pair join_variable $ C.llvmPointerOffset val
                 _ -> fail $ "SimpleLoopFixpoint.loadMemJoinVariables: unexpected val:" ++ show (C.ppPtr val)
           -- foo <- C.loadRaw sym mem ptr storage_type C.noAlignment
@@ -661,7 +660,7 @@ memLocationPtr ::
   MemLocation sym wptr ->
   IO (C.LLVMPtr sym wptr)
 memLocationPtr sym (MemLocation { memLocationBlock = blk, memLocationOffset = off }) =
-  C.LLVMPointer <$> W4.natLit sym blk <*> return off
+  C.LLVMPointer <$> W4.intLit sym blk <*> return off
 
 
 dropMemStackFrame :: C.IsSymInterface sym => C.MemImpl sym -> (C.MemImpl sym, C.MemAllocs sym, C.MemWrites sym)

@@ -1225,7 +1225,7 @@ caseptr
   -> TypeRepr a
   -> (Expr LLVM s (BVType w) ->
       LLVMGenerator s arch ret (Expr LLVM s a))
-  -> (Expr LLVM s NatType -> Expr LLVM s (BVType w) ->
+  -> (Expr LLVM s IntegerType -> Expr LLVM s (BVType w) ->
       LLVMGenerator s arch ret (Expr LLVM s a))
   -> Expr LLVM s (LLVMPointerType w)
   -> LLVMGenerator s arch ret (Expr LLVM s a)
@@ -1234,8 +1234,8 @@ caseptr w tpr bvCase ptrCase x =
   case x of
     PointerExpr _ blk off ->
       case asApp blk of
-        Just (NatLit 0) -> bvCase off
-        Just (NatLit _) -> ptrCase blk off
+        Just (IntLit 0) -> bvCase off
+        Just (IntLit _) -> ptrCase blk off
         _               -> ptrSwitch blk off
 
     _ -> do a_x <- forceEvaluation x

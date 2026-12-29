@@ -265,10 +265,10 @@ import           GHC.Stack (HasCallStack)
 ----------------------------------------------------------------------
 -- The MemImpl type
 
-newtype BlockSource = BlockSource (IORef Natural)
+newtype BlockSource = BlockSource (IORef Integer)
 type GlobalMap sym = Map L.Symbol (SomePointer sym)
 
-nextBlock :: BlockSource -> IO Natural
+nextBlock :: BlockSource -> IO Integer
 nextBlock (BlockSource ref) =
   atomicModifyIORef' ref (\n -> (n+1, n))
 
@@ -278,8 +278,8 @@ data MemImpl sym =
   MemImpl
   { memImplBlockSource :: BlockSource
   , memImplGlobalMap   :: GlobalMap sym
-  , memImplSymbolMap   :: Map Natural L.Symbol -- inverse mapping to 'memImplGlobalMap'
-  , memImplHandleMap   :: Map Natural SomeFnHandle
+  , memImplSymbolMap   :: Map Integer L.Symbol -- inverse mapping to 'memImplGlobalMap'
+  , memImplHandleMap   :: Map Integer SomeFnHandle
   , memImplHeap        :: G.Mem sym
   }
 
@@ -601,7 +601,7 @@ doAlloca ::
 doAlloca bak mem sz alignment loc = do
   let sym = backendGetSym bak
   blkNum <- liftIO $ nextBlock (memImplBlockSource mem)
-  blk <- liftIO $ natLit sym blkNum
+  blk <- liftIO $ intLit sym blkNum
   z <- liftIO $ bvZero sym PtrWidth
 
   let heap' = G.allocMem G.StackAlloc blkNum (Just sz) alignment G.Mutable loc (memImplHeap mem)
@@ -732,7 +732,7 @@ doMallocSize
 doMallocSize sz bak allocType mut loc mem alignment = do
   let sym = backendGetSym bak
   blkNum <- nextBlock (memImplBlockSource mem)
-  blk    <- natLit sym blkNum
+  blk    <- intLit sym blkNum
   z      <- bvZero sym PtrWidth
   let heap' = G.allocMem allocType blkNum sz alignment mut loc (memImplHeap mem)
   let ptr   = LLVMPointer blk z
@@ -758,7 +758,7 @@ doInstallHandle
   -> MemImpl sym
   -> IO (MemImpl sym)
 doInstallHandle _bak ptr hdl mem =
-  case asNat (llvmPointerBlock ptr) of
+  case asInteger (llvmPointerBlock ptr) of
     Just blkNum ->
       do let hMap' = Map.insert blkNum hdl (memImplHandleMap mem)
          return mem{ memImplHandleMap = hMap' }
@@ -777,7 +777,7 @@ doLookupHandle
   -> IO (Either ME.FuncLookupError SomeFnHandle)
 doLookupHandle _sym mem ptr = do
   let LLVMPointer blk _ = ptr
-  case asNat blk of
+  case asInteger blk of
     Nothing -> return (Left ME.SymbolicPointer)
     Just i
       | i == 0 -> return (Left ME.RawBitvector)
@@ -804,7 +804,7 @@ doFree bak mem ptr = do
 
   -- If this pointer is a handle pointer, remove the associated data
   let hMap' =
-       case asNat blk of
+       case asInteger blk of
          Just i  -> Map.delete i (memImplHandleMap mem)
          Nothing -> memImplHandleMap mem
 
@@ -1629,7 +1629,7 @@ packMemValue _ (StorageType X86_FP80 _) (FloatRepr X86_80FloatRepr) x =
 
 packMemValue sym (StorageType (Bitvector bytes) _) (BVRepr w) bv
   | bitsToBytes (natValue w) == bytes =
-      do blk0 <- natLit sym 0
+      do blk0 <- intLit sym 0
          return $ LLVMValInt blk0 bv
 
 packMemValue _sym (StorageType (Bitvector bytes) _) (LLVMPointerRepr w) (LLVMPointer blk off)
@@ -1766,7 +1766,7 @@ constToLLVMValP :: forall wptr sym io.
 
 -- See comment on @LLVMVal@ on why we use a literal 0.
 constToLLVMValP sym _ (IntConst w i) = liftIO $
-  LLVMValInt <$> natLit sym 0 <*> bvLit sym w i
+  LLVMValInt <$> intLit sym 0 <*> bvLit sym w i
 
 constToLLVMValP sym _ (FloatConst f) = liftIO $
   LLVMValFloat SingleSize <$> iFloatLitSingle sym f
@@ -1883,7 +1883,7 @@ registerGlobal (MemImpl blockSource gMap sMap hMap mem) symbols ptr =
     sMap' =
       fromMaybe sMap $
       do symbol <- listToMaybe symbols
-         n <- asNat (llvmPointerBlock ptr)
+         n <- asInteger (llvmPointerBlock ptr)
          z <- asBV (llvmPointerOffset ptr)
          guard (BV.asUnsigned z == 0)
          Just (Map.insert n symbol sMap)

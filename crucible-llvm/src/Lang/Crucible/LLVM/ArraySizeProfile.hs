@@ -95,7 +95,7 @@ ptrAllocSize ::
   C.LLVMPtr sym w ->
   Maybe Int
 ptrAllocSize mem (C.llvmPointerView -> (blk, _)) =
-  do a <- W4.asNat blk
+  do a <- W4.asInteger blk
      G.AllocInfo _ msz _ _ _ <- G.possibleAllocInfo a (G.memAllocs mem)
      sz <- msz
      fromIntegral <$> BV.asUnsigned <$> W4.asBV sz

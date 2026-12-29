@@ -98,7 +98,7 @@ llvmExtensionEval bak _iTypes _logFn state eval e =
       do cond <- eval c
          LLVMPointer xblk xoff <- eval x
          LLVMPointer yblk yoff <- eval y
-         blk <- natIte sym cond xblk yblk
+         blk <- intIte sym cond xblk yblk
          off <- bvIte sym cond xoff yoff
          return (LLVMPointer blk off)
 

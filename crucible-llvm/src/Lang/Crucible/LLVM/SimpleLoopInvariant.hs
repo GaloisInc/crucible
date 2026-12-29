@@ -234,7 +234,7 @@ data FixpointRecord p sym ext rtp blocks = forall args r.
     -- | A special memory region number that does not correspond to any valid block.
     --   This is intended to model values the block portion of bitvector values that
     --   get clobbered by the loop body, but do not represent loop-carried dependencies.
-  , fixpointHavocBlock :: W4.SymNat sym
+  , fixpointHavocBlock :: W4.SymInteger sym
   }
 
 -- | A variable substitution is used to track metadata regarding the discovered
@@ -300,7 +300,7 @@ type ArrayTp = W4.BaseArrayType (C.EmptyCtx C.::> W4.BaseBVType 64) (W4.BaseBVTy
 --   passed to the loop invariant.
 newtype MemorySubstitution sym =
   MemSubst
-  { memSubst :: Map Natural (MemoryBlockData sym)
+  { memSubst :: Map Integer (MemoryBlockData sym)
       {- ^ Mapping from block numbers to block data -}
   }
 
@@ -314,19 +314,22 @@ fixpointRecord (CheckFixpoint r) = Just r
 
 
 -- The fixpoint monad is used to ease the process of computing variable widenings
--- and such.  The included "SymNat" is a memory region number guaranteed not
+-- and such.  The included "SymInteger" is a memory region number guaranteed not
 -- to be a valid memory region; it is used to implement "havoc" registers that
 -- we expect to be junk/scratch space across the loop boundary.
 -- The state component tracks the variable substitution we are computing.
 newtype FixpointMonad sym a =
-  FixpointMonad (ReaderT (W4.SymNat sym) (StateT (VariableSubst sym) IO) a)
+  FixpointMonad (ReaderT (W4.SymInteger sym) (StateT (VariableSubst sym) IO) a)
  deriving (Functor, Applicative, Monad, MonadIO, MonadFail)
 
-deriving instance MonadReader (W4.SymNat sym) (FixpointMonad sym)
 deriving instance MonadState (VariableSubst sym) (FixpointMonad sym)
 
+askHavocBlock :: FixpointMonad sym (W4.SymInteger sym)
+askHavocBlock = FixpointMonad ask
+
+
 runFixpointMonad ::
-  W4.SymNat sym ->
+  W4.SymInteger sym ->
   VariableSubst sym ->
   FixpointMonad sym a ->
   IO (a, VariableSubst sym)
@@ -355,12 +358,12 @@ joinRegEntry sym left right = do
       -- TODO! This is a "particularly guesome hack" it would be nice to find some better
       --  way to handle this situation.
       -- special handling for "don't care" registers coming from Macaw
-    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymNat $ C.llvmPointerBlock (C.regValue left))
+    | List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerBlock (C.regValue left))
     , List.isPrefixOf "cmacaw_reg" (show $ W4.printSymExpr $ C.llvmPointerOffset (C.regValue left)) -> do
       -- liftIO $ ?logMessage "SimpleLoopInvariant.joinRegEntry: cmacaw_reg"
       return left
 
-    | C.llvmPointerBlock (C.regValue left) == C.llvmPointerBlock (C.regValue right)
+    | isJust (W4.testEquality (C.llvmPointerBlock (C.regValue left)) (C.llvmPointerBlock (C.regValue right)))
     , Nothing <- MapF.lookup (C.llvmPointerOffset (C.regValue left)) (varHavoc subst) -> do
       -- liftIO $ ?logMessage "SimpleLoopInvariant.joinRegEntry: LLVMPointerRepr"
       if isJust (W4.testEquality (C.llvmPointerOffset (C.regValue left)) (C.llvmPointerOffset (C.regValue right)))
@@ -393,7 +396,7 @@ joinRegEntry sym left right = do
 
     | otherwise -> do
       liftIO $ ?logMessage "SimpleLoopInvariant.joinRegEntry: LLVMPointerRepr, unequal blocks!"
-      havoc_blk <- ask
+      havoc_blk <- askHavocBlock
       case MapF.lookup (C.llvmPointerOffset (C.regValue left)) (varSubst subst) of
         Just _ -> do
           -- widening varible already present in the var substitition.
@@ -481,7 +484,7 @@ loadMemJoinVariables bak mem (MemSubst subst) = do
   vars <- forM (Map.toAscList subst) $ \ (blk, blkData) ->
             case blkData of
               ArrayBlock arr_var _sz ->
-                do base_ptr <- C.LLVMPointer <$> W4.natLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth 0)
+                do base_ptr <- C.LLVMPointer <$> W4.intLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth 0)
                    res <- C.asMemAllocationArrayStore sym ?ptrWidth base_ptr (C.memImplHeap mem)
                    case res of
                      Nothing -> fail $ "Expected SMT array in memory image for block number: " ++ show blk
@@ -494,7 +497,7 @@ loadMemJoinVariables bak mem (MemSubst subst) = do
               RegularBlock basePtr offsetMap ->
                 forM (Map.toAscList offsetMap) $
                   \ (_off , MemoryRegion{ regionJoinVar = join_var, regionStorage = storage_type, regionOffset = offBV }) ->
-                    do blk' <- W4.natLit sym blk
+                    do blk' <- W4.intLit sym blk
                        off' <- W4.bvAdd sym basePtr =<< W4.bvLit sym ?ptrWidth offBV
                        let ptr = C.LLVMPointer blk' off'
                        val <- safeBVLoad sym mem ptr storage_type join_var C.noAlignment
@@ -538,7 +541,7 @@ storeMemJoinVariables bak mem (MemSubst mem_subst) eq_subst =
           RegularBlock basePtr off_map ->
             foldlM (writeMemRegion blk basePtr) mem_acc (Map.toAscList off_map)
           ArrayBlock arr len ->
-            do base_ptr <- C.LLVMPointer <$> W4.natLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth 0)
+            do base_ptr <- C.LLVMPointer <$> W4.intLit sym blk <*> W4.bvLit sym ?ptrWidth (BV.mkBV ?ptrWidth 0)
                let arr' = MapF.findWithDefault arr arr eq_subst
                C.doArrayStore bak mem_acc base_ptr C.noAlignment arr' len)
      mem
@@ -548,7 +551,7 @@ storeMemJoinVariables bak mem (MemSubst mem_subst) eq_subst =
   sym = C.backendGetSym bak
 
   writeMemRegion blk basePtr mem_acc (_off, MemoryRegion{ regionJoinVar = join_var, regionStorage = storage_type, regionOffset = offBV }) =
-    do blk' <- W4.natLit sym blk
+    do blk' <- W4.intLit sym blk
        off' <- W4.bvAdd sym basePtr =<< W4.bvLit sym ?ptrWidth offBV
        let ptr = C.LLVMPointer blk' off'
        C.doStore bak mem_acc ptr (C.LLVMPointerRepr $ W4.bvWidth join_var) storage_type C.noAlignment =<<
@@ -789,7 +792,7 @@ advanceFixpointState bak mem_var loop_invariant block_id sim_state fixpoint_stat
 --      ?logMessage $ "SimpleLoopInvariant: start memory\n" ++ (show (C.ppMem (C.memImplHeap mem_impl)))
 
       -- Get a fresh block value that doesn't correspond to any valid memory region
-      havoc_blk <- W4.natLit sym =<< C.nextBlock (C.memImplBlockSource mem_impl)
+      havoc_blk <- W4.intLit sym =<< C.nextBlock (C.memImplBlockSource mem_impl)
 
       writeIORef fixpoint_state_ref $ ComputeFixpoint assumption_frame_identifier $
         FixpointRecord
@@ -1025,7 +1028,7 @@ constructMemSubstitutionCandidate sym mem_writes =
 
  where
    updateOffsetMap ::
-     Natural ->
+     Integer ->
      W4.SymBV sym 64 ->
      C.LLVMPtr sym 64 ->
      C.StorageType ->
@@ -1075,7 +1078,7 @@ constructMemSubstitutionCandidate sym mem_writes =
    handleMemWrite mem_subst wr =
      case wr of
        C.MemWrite ptr (C.MemArrayStore _arr (Just len))
-         | Just blk <- W4.asNat (C.llvmPointerBlock ptr)
+         | Just blk <- W4.asInteger (C.llvmPointerBlock ptr)
          , Just Refl <- testEquality (knownNat @64) (W4.bvWidth len)
          -> case Map.lookup blk mem_subst of
               Just (ArrayBlock _ _) -> return mem_subst
@@ -1090,7 +1093,7 @@ constructMemSubstitutionCandidate sym mem_writes =
                    return (Map.insert blk (ArrayBlock join_var len) mem_subst)
 
        C.MemWrite ptr (C.MemStore _val storage_type _align)
-        | Just blk <- W4.asNat (C.llvmPointerBlock ptr)
+        | Just blk <- W4.asInteger (C.llvmPointerBlock ptr)
         , Just Refl <- testEquality (knownNat @64) (W4.bvWidth (C.llvmPointerOffset ptr))
         -> do (basePtr, off_map) <-
                 case Map.lookup blk mem_subst of
@@ -1156,6 +1159,7 @@ checkMemSubst sym orig candidate =
             return orig
 
  where
+   checkEqualMaps :: (Ord k, Monad m) => String -> (k -> a -> a -> ExceptT String m ()) -> Map k a -> Map k a -> ExceptT String m ()
    checkEqualMaps str f m1 m2 =
      do unless (Map.keysSet m1 == Map.keysSet m2)
                (throwError ("Key sets differ when checking " ++ str))
@@ -1193,7 +1197,7 @@ checkMemSubst sym orig candidate =
    checkMBD n _ _ =
       throwError ("Regular block incompatible with array block in region " ++ show n)
 
-   checkMemRegion :: Natural -> Natural -> MemoryRegion sym -> MemoryRegion sym -> ExceptT String IO ()
+   checkMemRegion :: Integer -> Natural -> MemoryRegion sym -> MemoryRegion sym -> ExceptT String IO ()
    checkMemRegion n o r1 r2 =
      do unless (regionOffset r1 == regionOffset r2)
                (throwError ("region offsets differ in region " ++ show n ++ " at " ++ show o))
