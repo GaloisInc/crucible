@@ -15,7 +15,6 @@ module Lang.Crucible.Wasm.Memory where
 import Data.Bits
 import qualified Data.BitVector.Sized as BV
 import qualified Data.ByteString.Lazy as LBS
-import Numeric.Natural
 import Data.Parameterized.Context
 
 import Lang.Crucible.Backend
@@ -48,7 +47,7 @@ maxPages :: BV.BV 32
 maxPages = BV.word32 (bit 16)
 
 -- | Implicit allocation number of the memory base pointer
-basePointer :: Natural
+basePointer :: Integer
 basePointer = 1
 
 freshMemory :: IsSymInterface sym => sym -> Wasm.Limit -> IO (WasmMemImpl sym)
@@ -61,7 +60,7 @@ freshMemory sym lim =
 
      -- clear the entire memory space by writing a constant array with the zero byte
      z32  <- bvLit sym knownNat (BV.word32 0)
-     base <- natLit sym basePointer
+     base <- intLit sym basePointer
      let bp = LLVMPointer base z32
 
      z8   <- bvLit sym knownNat (BV.word8 0)
@@ -163,7 +162,7 @@ wasmStoreInt bak off v mem =
      let bs = Bytes (intValue (bvWidth v) `div` 8)
      assertInBounds bak off bs mem
      p <- mkPtr sym off
-     blk <- natLit sym 0
+     blk <- intLit sym 0
      let val = LLVMValInt blk v
      (heap',_,_) <- G.writeMem sym knownNat Nothing p (bitvectorType bs) noAlignment val (wasmMemHeap mem)
      return mem{ wasmMemHeap = heap' }
@@ -256,7 +255,7 @@ wasmLoadDouble bak off mem =
 
 mkPtr :: IsSymInterface sym => sym -> SymBV sym 32 -> IO (LLVMPtr sym 32)
 mkPtr sym off =
-  do blk <- natLit sym basePointer
+  do blk <- intLit sym basePointer
      pure (LLVMPointer blk off)
 
 data WasmMemImpl sym =
