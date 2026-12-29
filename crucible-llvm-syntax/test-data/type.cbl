@@ -4,7 +4,7 @@
     (let int (the Int (bv 32 0)))
     (let long (the Long (bv 64 0)))
     (let pid (the PidT (bv 32 0)))
-    (let blk (the Nat 0))
+    (let blk (the Integer 0))
     (let off (bv 64 0))
 	(let p (ptr 64 blk off))
     (let ptr (the Pointer p))
