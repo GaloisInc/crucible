@@ -114,7 +114,7 @@ llvmAtomParser mvar =
       Atom.AtomName "ptr" -> Parse.describe "LLVM ptr arguments" $ do
         loc <- Parse.position
         Parse.depCons Parse.posNat $ \(Parse.BoundedNat w) -> do
-          assign <- Parse.operands (Ctx.Empty Ctx.:> NatRepr Ctx.:> BVRepr w)
+          assign <- Parse.operands (Ctx.Empty Ctx.:> IntegerRepr Ctx.:> BVRepr w)
           let (rest, off) = Ctx.decompose assign
           let (Ctx.Empty, blk) = Ctx.decompose rest
           let expr = Ext.LLVM_PointerExpr w blk off
